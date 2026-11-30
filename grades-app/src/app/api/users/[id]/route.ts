@@ -32,6 +32,7 @@ import {
   mentorError,
   needsDismissalDate,
   otherProfessionLockedFields,
+  reassignTargetError,
   selfEditLockedFields,
   todayMoscowDate,
 } from '@/lib/userUpdate';
@@ -525,6 +526,23 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
 
     const isDesigner = target.role === 'designer';
     const isLeadOrStardiz = target.role === 'lead' || target.role === 'stardiz';
+
+    // Цель переноса — то же правило, что в интерфейсе (lib/userUpdate):
+    // активный лид, стардиз или админ из дизайна, не сам удаляемый. Иначе
+    // подопечные, оценки и журнал ушли бы человеку не из дизайна или
+    // неактивному — до записи, одной проверкой
+    if (isLeadOrStardiz && reassignTo !== null) {
+      const err = reassignTargetError(
+        Number.isNaN(reassignTo)
+          ? null
+          : await prisma.user.findUnique({
+              where: { id: reassignTo },
+              select: { id: true, role: true, active: true, profession: true },
+            }),
+        userId,
+      );
+      if (err) return NextResponse.json({ error: err }, { status: 400 });
+    }
 
     try {
       await prisma.$transaction(async (tx) => {

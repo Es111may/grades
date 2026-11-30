@@ -29,7 +29,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
-import { uiCommentPathFilter } from '@/lib/professionAccess';
+import { uiCommentAccess } from '@/lib/professionAccess';
 import {
   APP_VERSION,
   UI_COMMENT_REPLY_SELECT,
@@ -87,18 +87,18 @@ export async function GET(req: NextRequest) {
     query = { path: parsed.data, ...filter };
   }
 
+  // Вкладки профессий, поп-апы людей не из дизайна и треды «только
+  // владелец» — только владельцу (lib/profession). Условием в запросе — до
+  // take; после выборки — ещё раз, для старых ненормализованных путей
+  const access = await uiCommentAccess(me);
   const rows = await prisma.uiComment.findMany({
-    where: uiCommentThreadsWhere(query),
+    where: { AND: [uiCommentThreadsWhere(query), access.where] },
     select: UI_COMMENT_THREAD_SELECT,
     orderBy: { createdAt: scope === 'all' ? 'desc' : 'asc' },
     ...(scope === 'all' ? { take: ALL_SCOPE_LIMIT } : {}),
   });
   const page = 'page' in query ? query.page : null;
-  // Вкладки профессий и поп-апы людей не из дизайна — только владельцу
-  // (lib/profession). Фильтр после выборки: таких тредов единицы, а «все
-  // страницы» ограничены ALL_SCOPE_LIMIT и без того
-  const visible = await uiCommentPathFilter(me);
-  const list = rows.filter((r) => (page === null || isUiCommentOnPage(r.path, page)) && visible(r.path));
+  const list = rows.filter((r) => (page === null || isUiCommentOnPage(r.path, page)) && access.visible(r));
   return NextResponse.json({ comments: list.map(toCommentDto) });
 }
 
@@ -117,9 +117,9 @@ export async function POST(req: NextRequest) {
 
     const parent = await prisma.uiComment.findUnique({
       where: { id: parsed.data.parentId },
-      select: { id: true, parentId: true, path: true },
+      select: { id: true, parentId: true, path: true, ownerOnly: true },
     });
-    if (!parent || !(await uiCommentPathFilter(me))(parent.path)) return bad('Тред не найден', 404);
+    if (!parent || !(await uiCommentAccess(me)).visible(parent)) return bad('Тред не найден', 404);
     // Треды плоские, как в Figma: ответ на ответ — в тот же тред
     if (parent.parentId !== null) return bad('Ответить можно только на тред, не на ответ');
 
@@ -129,6 +129,8 @@ export async function POST(req: NextRequest) {
         text: parsed.data.text,
         authorId: me.id,
         parentId: parent.id,
+        // Ответ виден тем же, кому тред
+        ownerOnly: parent.ownerOnly,
         appVersion: APP_VERSION,
       },
       select: UI_COMMENT_REPLY_SELECT,
@@ -140,7 +142,8 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return bad(firstIssueMessage(parsed.error));
   // Место, которого зритель не видит (вкладка профессии, чужой поп-ап), —
   // не его: тред стал бы невидим и ему самому
-  if (!(await uiCommentPathFilter(me))(parsed.data.path)) return bad('Нет такого места', 404);
+  const access = await uiCommentAccess(me);
+  if (!access.visible({ path: parsed.data.path })) return bad('Нет такого места', 404);
 
   const thread = await prisma.uiComment.create({
     data: {
@@ -148,6 +151,9 @@ export async function POST(req: NextRequest) {
       anchor: parsed.data.anchor,
       text: parsed.data.text,
       authorId: me.id,
+      // Владелец на странице, где видит людей не из дизайна (/admin/audit):
+      // в тексте, якоре и снимке может быть такой человек — тред только его
+      ownerOnly: access.ownerOnly(parsed.data.path),
       appVersion: APP_VERSION,
     },
     select: UI_COMMENT_THREAD_SELECT,

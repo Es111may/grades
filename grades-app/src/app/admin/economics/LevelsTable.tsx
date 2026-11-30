@@ -14,6 +14,7 @@ import { formatPct } from '@/lib/compensation';
 import { fmtDate, fmtDay, fmtRate, pctDelta, plural, type LevelPerson, type LevelRow } from '@/lib/economics';
 import { DeptChip, LevelName, Rate, SheetTerm, useK } from './ui';
 import type { Profession } from '@/lib/profession';
+import { hasBands } from '@/lib/salaryBands';
 
 /** Шаг рисок шкалы в тысячах — 25, 50 или 100 в зависимости от размаха. */
 function niceTicks(lo: number, hi: number): number[] {
@@ -190,8 +191,10 @@ export default function LevelsTable({
   profession?: Profession;
 }) {
   const k = useK();
-  // Вилок у профессии нет (lib/salaryBands) — легенда без них, ставки как есть
-  const anyBand = rows.some((r) => r.band);
+  // Вилок у профессии нет (lib/salaryBands) — легенда без них, ставки как
+  // есть. По справочнику вилок, а не по строкам: у дизайна вилки есть, даже
+  // если в выборке (отдел, «Без грейда») ни одной строки с вилкой
+  const anyBand = hasBands(profession);
   const sublabels = profession === 'design' ? SUBLABEL : SUBLABEL_OTHER;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const baseId = useId();

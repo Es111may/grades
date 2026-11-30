@@ -719,6 +719,10 @@ model UiComment {
   screenshot   Bytes?
   screenshotW  Int?
   screenshotH  Int?
+  // 0.85.0 — тред владельца на странице, где он видит людей не из дизайна
+  // (UI_COMMENT_OWNER_ONLY_PAGES в lib/uiCommentsShared): видит только
+  // владелец, вошедший сам. У ответов — как у треда.
+  ownerOnly    Boolean     @default(false)
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 

@@ -243,25 +243,73 @@ export function uiCommentPlaceHref(currentHref: string, path: string): string {
 }
 
 /** Параметры места, значение которых — id человека (поп-ап, портрет, оценка, 360). */
-const PERSON_ID_PARAMS: ReadonlySet<string> = new Set([PERSON_PARAM, 'id', 'userId']);
+const PERSON_ID_PARAMS: readonly string[] = [PERSON_PARAM, 'id', 'userId'];
+
+/**
+ * Страницы, где владелец, вошедший сам, видит людей не из дизайна вперемешку
+ * с остальными (lib/profession): его тред там может нести имя такого
+ * человека в тексте, в начале текста якоря (anchor.snippet) и на снимке.
+ * Такой тред помечается ownerOnly при создании — видит только владелец.
+ * Вкладки профессий (?prof=) и поп-апы людей (?person=) закрыты своим
+ * правилом — по пути. Новая такая страница — сюда.
+ */
+export const UI_COMMENT_OWNER_ONLY_PAGES: readonly string[] = ['/admin/audit'];
+
+type ProfessionsViewer = { seesAllProfessions: boolean };
+
+/** Помечать ли новый тред «только владелец»: владелец сам и страница из списка. */
+export function uiCommentOwnerOnly(path: string, viewer: ProfessionsViewer): boolean {
+  return viewer.seesAllProfessions && UI_COMMENT_OWNER_ONLY_PAGES.includes(splitPath(path).pathname);
+}
 
 /**
  * Виден ли тред зрителю с точки зрения профессий (lib/profession): кто не
- * видит всех — тому не видны треды на вкладке профессии (?prof=) и про
- * скрытых людей (id человека в параметрах места). Права ролей — отдельно
- * (canUseUiComments).
+ * видит всех — тому не видны треды «только владелец», треды на вкладке
+ * профессии (?prof=) и про скрытых людей (id человека в параметрах места).
+ * Права ролей — отдельно (canUseUiComments).
  */
+export function uiCommentVisible(
+  row: { path: string; ownerOnly?: boolean | null },
+  viewer: ProfessionsViewer,
+  hiddenPersonIds: readonly number[],
+): boolean {
+  if (viewer.seesAllProfessions) return true;
+  if (row.ownerOnly) return false;
+  return uiCommentPathVisible(row.path, viewer, hiddenPersonIds);
+}
+
+/** То же правило только по пути (без пометки «только владелец»). */
 export function uiCommentPathVisible(
   path: string,
-  viewer: { seesAllProfessions: boolean },
+  viewer: ProfessionsViewer,
   hiddenPersonIds: readonly number[],
 ): boolean {
   if (viewer.seesAllProfessions) return true;
   for (const [key, value] of splitPath(path).params) {
     if (key === PROFESSION_PARAM) return false;
-    if (PERSON_ID_PARAMS.has(key) && hiddenPersonIds.includes(Number(value))) return false;
+    if (PERSON_ID_PARAMS.includes(key) && hiddenPersonIds.includes(Number(value))) return false;
   }
   return true;
+}
+
+/**
+ * То же правило условием Prisma — чтобы скрытые треды отсекались до take,
+ * а не после. Пути в БД нормализованы (параметр человека — последним,
+ * normalizeUiCommentPath), поэтому id человека — по окончанию пути; старые
+ * ненормализованные пути добивает uiCommentVisible после выборки.
+ */
+export function uiCommentVisibilityWhere(
+  viewer: ProfessionsViewer,
+  hiddenPersonIds: readonly number[],
+): Record<string, unknown> {
+  if (viewer.seesAllProfessions) return {};
+  return {
+    ownerOnly: false,
+    NOT: [
+      { path: { contains: `${PROFESSION_PARAM}=` } },
+      ...hiddenPersonIds.flatMap((id) => PERSON_ID_PARAMS.map((k) => ({ path: { endsWith: `${k}=${id}` } }))),
+    ],
+  };
 }
 
 /** Один и тот же путь после нормализации (в БД бывают и старые, до правила). */

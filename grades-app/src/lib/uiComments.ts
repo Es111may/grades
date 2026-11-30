@@ -64,6 +64,8 @@ export const UI_COMMENT_THREAD_SELECT = {
   appVersion: true,
   screenshotW: true,
   screenshotH: true,
+  // Видимость треда (lib/uiCommentsShared → uiCommentVisible); в DTO не уходит
+  ownerOnly: true,
   createdAt: true,
   updatedAt: true,
   resolvedAt: true,

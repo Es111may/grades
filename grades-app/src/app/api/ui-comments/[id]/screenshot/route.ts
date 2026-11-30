@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
-import { uiCommentPathFilter } from '@/lib/professionAccess';
+import { uiCommentAccess } from '@/lib/professionAccess';
 import {
   SHOT_MIME,
   UI_COMMENT_SHOT,
@@ -60,9 +60,9 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   // Байты снимка не читаем — только есть ли он
   const comment = await prisma.uiComment.findUnique({
     where: { id },
-    select: { id: true, authorId: true, parentId: true, updatedAt: true, screenshotW: true, path: true },
+    select: { id: true, authorId: true, parentId: true, updatedAt: true, screenshotW: true, path: true, ownerOnly: true },
   });
-  if (!comment || !(await uiCommentPathFilter(me))(comment.path)) return bad('Комментарий не найден', 404);
+  if (!comment || !(await uiCommentAccess(me)).visible(comment)) return bad('Комментарий не найден', 404);
   if (comment.parentId !== null) return bad('Снимок прикрепляется к треду, а не к ответу');
   if (comment.authorId !== me.id) return bad('Снимок прикрепляет только автор комментария', 403);
   if (comment.screenshotW !== null) return bad('Снимок уже прикреплён', 409);
@@ -100,10 +100,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
   const row = await prisma.uiComment.findUnique({
     where: { id },
-    select: { screenshot: true, screenshotW: true, screenshotH: true, path: true },
+    select: { screenshot: true, screenshotW: true, screenshotH: true, path: true, ownerOnly: true },
   });
   // Снимок треда, которого зритель не видит (lib/profession), — как нет
-  if (row && !(await uiCommentPathFilter(me))(row.path)) return bad('Снимка нет', 404);
+  if (row && !(await uiCommentAccess(me)).visible(row)) return bad('Снимка нет', 404);
   const bytes = row?.screenshot;
   const format = bytes ? storedShotFormat(bytes) : null;
   if (!row || !bytes || !format || !row.screenshotW || !row.screenshotH) return bad('Снимка нет', 404);

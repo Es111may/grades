@@ -4,11 +4,20 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../db', () => ({ prisma: {} }));
 
 import { auditVisibilityWhere, canSeeAuditEntry } from '../auditVisibility';
-import { normalizeUiCommentPath, uiCommentPageOf, uiCommentPathVisible } from '../uiCommentsShared';
+import {
+  UI_COMMENT_OWNER_ONLY_PAGES,
+  normalizeUiCommentPath,
+  uiCommentOwnerOnly,
+  uiCommentPageOf,
+  uiCommentPathVisible,
+  uiCommentVisibilityWhere,
+  uiCommentVisible,
+} from '../uiCommentsShared';
+import { isActingPrimaryAdmin } from '../primaryAdmin';
 import { rowSalary, salaryBatchEmails } from '../teamSalary';
 import { BANDS_BY_PROFESSION, bandFor, hasBands } from '../salaryBands';
 import { buildCompensation } from '../compensation';
-import { otherProfessionLockedFields } from '../userUpdate';
+import { otherProfessionLockedFields, reassignTargetError } from '../userUpdate';
 import { filterProfessionRows, sortProfessionRows, type ProfessionRow } from '../professionTeam';
 import type { HrCompensation } from '../hrSalary';
 
@@ -197,5 +206,67 @@ describe('список людей не из дизайна: фильтры и с
     expect(sortProfessionRows(rows, 'salary', 'desc').map((r) => r.id)).toEqual([1, 4, 2, 3]);
     expect(sortProfessionRows(rows, 'salary', 'asc').map((r) => r.id)).toEqual([4, 1, 2, 3]);
     expect(sortProfessionRows(rows, 'specialty', 'asc').map((r) => r.id)).toEqual([4, 1, 2, 3]);
+  });
+});
+
+// ── Ревью 0.85.0 ────────────────────────────────────────────────────────
+
+
+describe('тред владельца на /admin/audit — только владельцу', () => {
+  const ownerSelf = { seesAllProfessions: isActingPrimaryAdmin({ primary: true, role: 'admin', active: true }, { impersonatorId: null }) };
+  // Владелец через «Войти как»: в сессии — другой человек, владелец — в impersonatorId
+  const ownerImpersonating = { seesAllProfessions: isActingPrimaryAdmin({ primary: false, role: 'lead', active: true }, { impersonatorId: 1 }) };
+  const admin = { seesAllProfessions: false };
+  const lead = { seesAllProfessions: false };
+
+  it('страница в одном списке; владелец сам помечает тред, остальные — нет', () => {
+    expect(UI_COMMENT_OWNER_ONLY_PAGES).toContain('/admin/audit');
+    expect(uiCommentOwnerOnly('/admin/audit', ownerSelf)).toBe(true);
+    expect(uiCommentOwnerOnly('/admin/audit', ownerImpersonating)).toBe(false);
+    expect(uiCommentOwnerOnly('/admin/audit', admin)).toBe(false);
+    expect(uiCommentOwnerOnly('/admin/users', ownerSelf)).toBe(false);
+  });
+
+  it('тред «только владелец» не видят админ, лид и владелец под имперсонацией', () => {
+    const thread = { path: '/admin/audit', ownerOnly: true };
+    expect(uiCommentVisible(thread, ownerSelf, HIDDEN)).toBe(true);
+    for (const v of [admin, lead, ownerImpersonating]) expect(uiCommentVisible(thread, v, HIDDEN)).toBe(false);
+    // Обычный тред той же страницы — всем, как раньше
+    expect(uiCommentVisible({ path: '/admin/audit', ownerOnly: false }, admin, HIDDEN)).toBe(true);
+  });
+
+  it('условие Prisma — до take: без «только владелец», вкладок профессий и поп-апов скрытых', () => {
+    expect(uiCommentVisibilityWhere(ownerSelf, HIDDEN)).toEqual({});
+    expect(uiCommentVisibilityWhere(admin, [200])).toEqual({
+      ownerOnly: false,
+      NOT: [
+        { path: { contains: 'prof=' } },
+        { path: { endsWith: 'person=200' } },
+        { path: { endsWith: 'id=200' } },
+        { path: { endsWith: 'userId=200' } },
+      ],
+    });
+  });
+});
+
+describe('перенос при удалении лида или стардиза', () => {
+  const t = (over: Partial<{ id: number; role: string; active: boolean; profession: string }> = {}) => ({
+    id: 20,
+    role: 'lead',
+    active: true,
+    profession: 'design',
+    ...over,
+  });
+  it('активный лид, стардиз или админ из дизайна — можно', () => {
+    expect(reassignTargetError(t(), 10)).toBeNull();
+    expect(reassignTargetError(t({ role: 'stardiz' }), 10)).toBeNull();
+    expect(reassignTargetError(t({ role: 'admin' }), 10)).toBeNull();
+  });
+  it('нет такого, сам удаляемый, не из дизайна, неактивный, дизайнер — 400', () => {
+    expect(reassignTargetError(null, 10)).not.toBeNull();
+    expect(reassignTargetError(t({ id: 10 }), 10)).toBe('Нельзя переназначить на самого себя');
+    expect(reassignTargetError(t({ profession: 'analytics' }), 10)).toBe('Переносить можно только на человека из дизайна');
+    expect(reassignTargetError(t({ active: false }), 10)).toBe('Переносить можно только на активного');
+    expect(reassignTargetError(t({ role: 'designer' }), 10)).toBe('Переносить можно только на лида, стардиза или админа');
   });
 });

@@ -40,8 +40,24 @@ export const DESIGN_POSITION_IDS: readonly string[] = HR_DESIGN_POSITION_IDS.map
 // v5: + справка по профессиям не из дизайна (0.85.0)
 const CACHE_PREFIX = 'hr-economics:v5';
 
-/** Последняя удачная выборка — живёт, пока жив процесс. */
-let lastGood: HrEconomicsRaw | null = null;
+/**
+ * Последняя удачная выборка на набор почт — живёт, пока жив процесс. По
+ * ключу набора (как кэш perfCache): у владельца набор шире, чем у других
+ * админов (lib/profession), и в запасной выборке не должен оказаться чужой —
+ * ни урезанный владельцу, ни полный остальным. Наборов единицы; держим
+ * последние LAST_GOOD_MAX.
+ */
+const lastGood = new Map<string, HrEconomicsRaw>();
+const LAST_GOOD_MAX = 8;
+
+const emailsKey = (emails: string[]) =>
+  makeEmailsCacheKey(CACHE_PREFIX, Array.from(new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))));
+
+function rememberGood(key: string, raw: HrEconomicsRaw) {
+  lastGood.delete(key);
+  lastGood.set(key, raw);
+  while (lastGood.size > LAST_GOOD_MAX) lastGood.delete(lastGood.keys().next().value as string);
+}
 
 type Cell = string | number | boolean | null | undefined;
 
@@ -244,11 +260,12 @@ export function economicsFromDataset(ds: HrDataset, emails: string[]): HrEconomi
  */
 export async function fetchHrEconomics(emails: string[]): Promise<HrEconomicsRaw> {
   const unique = Array.from(new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean)));
+  const key = makeEmailsCacheKey(CACHE_PREFIX, unique);
   return getOrCompute(
-    makeEmailsCacheKey(CACHE_PREFIX, unique),
+    key,
     async () => {
       const raw = economicsFromDataset(await loadHrDataset(unique), unique);
-      lastGood = raw;
+      rememberGood(key, raw);
       return raw;
     },
     DEFAULT_TTL_MS,
@@ -264,9 +281,10 @@ export type HrEconomicsLoad = {
 
 /**
  * Для страницы: ждём не дольше бюджета. Не успели или набор недоступен — отдаём
- * последнюю удачную выборку процесса, если она есть (набор email мог с тех
- * пор измениться: новые люди тогда временно «нет в HR»); запрос, не
- * уложившийся в бюджет, дорабатывает в фоне и кладёт результат в кэш.
+ * последнюю удачную выборку процесса по тому же набору почт, если она есть
+ * (набор сменился — новый человек в «Команде» — запасной нет, как в первый
+ * раз); запрос, не уложившийся в бюджет, дорабатывает в фоне и кладёт
+ * результат в кэш.
  */
 export async function loadHrEconomics(
   emails: string[],
@@ -278,11 +296,13 @@ export async function loadHrEconomics(
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     console.error('[hrEconomics] load failed:', error);
-    return { raw: lastGood, stale: lastGood != null, error };
+    // Запасная — только того же набора почт
+    const prev = lastGood.get(emailsKey(emails)) ?? null;
+    return { raw: prev, stale: prev != null, error };
   }
 }
 
 /** Только для тестов. */
 export function resetHrEconomicsForTests(): void {
-  lastGood = null;
+  lastGood.clear();
 }

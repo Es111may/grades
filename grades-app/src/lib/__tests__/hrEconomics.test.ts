@@ -237,6 +237,21 @@ describe('loadHrEconomics', () => {
     expect(r.raw).toBe(ok.raw);
   });
 
+  it('запасная выборка — только своего набора почт: владелец не получит чужой урезанный', async () => {
+    const OWNER_SET = [...EMAILS, 'analyst@ida.test'];
+    const ownerOk = await loadHrEconomics(OWNER_SET);
+    const designOk = await loadHrEconomics(EMAILS);
+    expect(ownerOk.raw).not.toBe(designOk.raw);
+    clearCache();
+    loadHrDataset.mockRejectedValue(new Error('timeout'));
+    // Набор тот же — своя последняя; порядок и регистр почт не важны
+    expect((await loadHrEconomics([...OWNER_SET].reverse().map((e) => e.toUpperCase()))).raw).toBe(ownerOk.raw);
+    expect((await loadHrEconomics(EMAILS)).raw).toBe(designOk.raw);
+    // Набора ещё не было — запасной нет, чужую не отдаём
+    const other = await loadHrEconomics(['someone.else@ida.test']);
+    expect(other).toMatchObject({ raw: null, stale: false });
+  });
+
   it('не уложились в бюджет — не ждём', async () => {
     loadHrDataset.mockImplementation(() => new Promise(() => {}));
     const t0 = Date.now();

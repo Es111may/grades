@@ -178,3 +178,26 @@ export function otherProfessionLockedFields(
       comparable(k, data[k]) !== comparable(k, existing[k]),
   );
 }
+
+// ── Перенос при удалении лида или стардиза ──────────────────────────────
+
+/** Роли, на которых переносят подопечных, оценки и заметки удаляемого. */
+const REASSIGN_ROLES: readonly string[] = ['lead', 'stardiz', 'admin'];
+
+/**
+ * Текст ошибки, если на `target` нельзя перенести хозяйство удаляемого лида
+ * или стардиза; null — можно. Правило интерфейса (модалка «Изменить»):
+ * активный лид, стардиз или админ из дизайна (lib/profession), не сам
+ * удаляемый. target — строка из БД или null, если такого нет.
+ */
+export function reassignTargetError(
+  target: { id: number; role: string; active: boolean; profession: string | null | undefined } | null,
+  deletedId: number,
+): string | null {
+  if (!target) return 'Переносить не на кого: такого человека нет';
+  if (target.id === deletedId) return 'Нельзя переназначить на самого себя';
+  if (target.profession !== 'design') return 'Переносить можно только на человека из дизайна';
+  if (!target.active) return 'Переносить можно только на активного';
+  if (!REASSIGN_ROLES.includes(target.role)) return 'Переносить можно только на лида, стардиза или админа';
+  return null;
+}

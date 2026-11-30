@@ -9,7 +9,7 @@
 import { prisma } from './db';
 import { managesAdmins } from './primaryAdmin';
 import { DESIGN, type ProfessionViewer } from './profession';
-import { uiCommentPathVisible } from './uiCommentsShared';
+import { uiCommentOwnerOnly, uiCommentVisibilityWhere, uiCommentVisible } from './uiCommentsShared';
 
 type Me = { id: number; impersonatorId: number | null } | null;
 
@@ -37,13 +37,26 @@ export async function hiddenPersonIds(viewer: ProfessionViewer): Promise<number[
   return rows.map((r) => r.id);
 }
 
+/** Правила комментариев к интерфейсу под зрителя (lib/uiCommentsShared). */
+export type UiCommentAccess = {
+  /** Виден ли тред (строка БД: путь и пометка «только владелец»). */
+  visible: (row: { path: string; ownerOnly?: boolean | null }) => boolean;
+  /** То же условием Prisma — до take. */
+  where: Record<string, unknown>;
+  /** Помечать ли новый тред на этом пути «только владелец». */
+  ownerOnly: (path: string) => boolean;
+};
+
 /**
- * Фильтр тредов комментариев к интерфейсу под зрителя: вкладки профессий и
- * поп-апы людей не из дизайна — только владельцу (uiCommentPathVisible).
+ * Комментарии к интерфейсу под зрителя: вкладки профессий, поп-апы людей не
+ * из дизайна и треды «только владелец» — только владельцу, вошедшему сам.
  */
-export async function uiCommentPathFilter(me: Me): Promise<(path: string) => boolean> {
+export async function uiCommentAccess(me: Me): Promise<UiCommentAccess> {
   const viewer = await loadProfessionViewer(me);
-  if (viewer.seesAllProfessions) return () => true;
   const hidden = await hiddenPersonIds(viewer);
-  return (path) => uiCommentPathVisible(path, viewer, hidden);
+  return {
+    visible: (row) => uiCommentVisible(row, viewer, hidden),
+    where: uiCommentVisibilityWhere(viewer, hidden),
+    ownerOnly: (path) => uiCommentOwnerOnly(path, viewer),
+  };
 }
