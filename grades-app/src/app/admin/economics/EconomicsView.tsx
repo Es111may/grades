@@ -49,6 +49,13 @@ import {
   type MoneyMode,
 } from '@/lib/economics';
 import type { EconomicsSettings } from '@/lib/settings';
+import {
+  PROFESSIONS,
+  PROFESSION_LABELS,
+  PROFESSION_PARAM,
+  withProfessionParam,
+  type Profession,
+} from '@/lib/profession';
 import { DEPT_LABEL, KContext } from './ui';
 import Bento from './Bento';
 import MoneyBridge from './MoneyBridge';
@@ -62,6 +69,20 @@ const MonthlyCard = dynamic(() => import('./MonthlyCard'), { ssr: false, loading
 
 const MODE_KEY = 'economics-money';
 const DEPTS: EconDept[] = ['navigator', 'visioner', 'creator', 'leads'];
+
+/** Справка «в HR, но нет в «Команде»» — чьи позиции. */
+const HR_ONLY_POSITIONS: Record<Profession, string> = {
+  design: 'дизайнерских позициях',
+  analytics: 'позициях аналитики',
+  research: 'позициях исследователей',
+};
+
+/** Вкладка профессии — в адрес (?prof=), без перехода и без перерисовки сервером. */
+function writeProfessionParam(p: Profession) {
+  const href = withProfessionParam(window.location.href, p);
+  if (href === window.location.pathname + window.location.search + window.location.hash) return;
+  window.history.replaceState(null, '', href);
+}
 
 function readMode(): MoneyMode {
   try {
@@ -80,14 +101,21 @@ function writeMode(m: MoneyMode) {
 }
 
 export default function EconomicsView({
-  dataset,
+  datasets,
+  initialProfession = 'design',
   initialSettings,
   asOfLabel,
   stale,
   hrDateLabel = null,
 }: {
-  /** null — HR не ответил, а удачной выборки ещё не было. */
-  dataset: EconomicsDataset | null;
+  /**
+   * Набор на профессию (lib/profession): у владельца — три вкладки, у
+   * остальных админов — только дизайн. null — HR не ответил, а удачной
+   * выборки ещё не было.
+   */
+  datasets: Partial<Record<Profession, EconomicsDataset | null>>;
+  /** Вкладка из адреса (?prof=) — сервер уже проверил, что она доступна. */
+  initialProfession?: Profession;
   initialSettings: EconomicsSettings;
   /** «01.10.2026, 09:40» — когда пришли данные HR. */
   asOfLabel: string | null;
@@ -97,7 +125,23 @@ export default function EconomicsView({
   hrDateLabel?: string | null;
 }) {
   const router = useRouter();
+  // Вкладки профессий — только если зрителю доступно больше одной (владелец)
+  const professions = PROFESSIONS.filter((p) => p in datasets);
+  const [profession, setProfessionState] = useState<Profession>(initialProfession);
+  const dataset = datasets[profession] ?? null;
   const [dept, setDept] = useState<DeptFilter>('all');
+  // ?prof= без вкладок (не владелец) — убрать из адреса: вкладки нет
+  useEffect(() => {
+    if (professions.length < 2 && new URLSearchParams(window.location.search).has(PROFESSION_PARAM)) {
+      writeProfessionParam('design');
+    }
+  }, [professions.length]);
+  // Другая профессия — другие люди: фильтр отдела сбрасываем
+  function setProfession(p: Profession) {
+    setProfessionState(p);
+    setDept('all');
+    writeProfessionParam(p);
+  }
   const [mode, setModeState] = useState<MoneyMode>('hand');
   const [settings, setSettings] = useState(initialSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -138,7 +182,8 @@ export default function EconomicsView({
     const people = dataset.people.filter((p) => inDept(p, dept));
     const series = monthlySeries(people, dataset.company, w.today);
     const b = bridge(people, w);
-    const rows = levelRows(people, w);
+    // Уровни — грейды дизайна или ручной уровень, вилки — своей профессии
+    const rows = levelRows(people, w, dataset.profession);
     const now = snapshot(people, w.today);
     const ago = snapshot(people, w.yearAgo);
     const { banded, above } = bandSummary(rows);
@@ -189,6 +234,15 @@ export default function EconomicsView({
           className="flex items-center gap-1.5 mb-5 flex-wrap animate-fade-up"
           style={{ animationDelay: '70ms' }}
         >
+          {professions.length > 1 && (
+            <Segmented
+              kind="tabs"
+              label="Профессия"
+              value={profession}
+              onChange={setProfession}
+              options={professions.map((p) => ({ value: p, label: PROFESSION_LABELS[p] }))}
+            />
+          )}
           {dataset && <FilterDropdown label="Отдел" value={dept} options={deptOptions} onChange={setDept} />}
           {filtered && (
             <button
@@ -265,6 +319,15 @@ export default function EconomicsView({
               }
             />
           </div>
+        ) : empty && !filtered ? (
+          // Профессия без людей в «Команде» — до сверки с HR так у новых
+          <div className="card py-6 animate-fade-in">
+            <EmptyState
+              icon={<SearchIcon className="w-5 h-5" />}
+              title={`${PROFESSION_LABELS[profession]}: в «Команде» никого нет`}
+              hint="Ни сейчас, ни на 1 января. Люди появятся после сверки состава с HR"
+            />
+          </div>
         ) : empty ? (
           <div className="card py-6 animate-fade-in">
             <EmptyState
@@ -282,7 +345,9 @@ export default function EconomicsView({
           <div className="space-y-4">
             <Bento d={view.bento} />
             <MoneyBridge b={view.b} targetRate={settings.fotGrowthTarget} today={w!.today} coverage={view.coverage} />
-            {view.rows.length > 0 && <LevelsTable rows={view.rows} ceiling={settings.salaryCeiling} />}
+            {view.rows.length > 0 && (
+              <LevelsTable rows={view.rows} ceiling={settings.salaryCeiling} profession={profession} />
+            )}
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-3 items-start">
               <MonthlyCard series={view.series} today={w!.today} />
               <ChurnCard
@@ -298,7 +363,9 @@ export default function EconomicsView({
 
         <p className="text-center text-[11px] text-ash mt-10 text-pretty tabular-nums">
           {asOfLabel ? `Данные HR-портала от ${asOfLabel}` : 'Данных HR-портала нет'} ·{' '}
-          {mode === 'hand' ? 'Суммы на руки' : `Суммы для компании, × ${nf(k, 2)}`} · Видно только админам
+          {mode === 'hand' ? 'Суммы на руки' : `Суммы для компании, × ${nf(k, 2)}`} ·{' '}
+          {/* Не дизайн видит только владелец (lib/profession) */}
+          {profession === 'design' ? 'Видно только админам' : 'Видно только вам'}
           {dataset && dataset.notes.missingInHr > 0 && (
             <>
               <br />
@@ -306,9 +373,9 @@ export default function EconomicsView({
               «Команды» нет в HR — в цифры не {dataset.notes.missingInHr === 1 ? 'входит' : 'входят'}
             </>
           )}
-          {dataset && dataset.notes.hrOnlyDesign > 0 && (
+          {dataset && dataset.notes.hrOnly > 0 && (
             <>
-              <br />В HR на дизайнерских позициях, но нет в «Команде»: {dataset.notes.hrOnlyDesign}
+              <br />В HR на {HR_ONLY_POSITIONS[profession]}, но нет в «Команде»: {dataset.notes.hrOnly}
             </>
           )}
         </p>

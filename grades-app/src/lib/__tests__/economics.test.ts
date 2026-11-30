@@ -238,6 +238,7 @@ function overlay(over: Partial<GradesOverlay>): GradesOverlay {
     email: 'a@ida.test',
     fullName: 'Аня Тестова',
     role: 'designer',
+    profession: 'design',
     department: 'Криэйт',
     buildCode: null,
     employmentType: 'staff',
@@ -815,7 +816,7 @@ describe('buildEconomicsDataset', () => {
     });
     expect(ds.people).toHaveLength(1);
     // nohr и inactive (в HR нет записи по email) — нет в HR
-    expect(ds.notes).toEqual({ missingInHr: 2, hrOnlyDesign: 1 });
+    expect(ds.notes).toEqual({ missingInHr: 2, hrOnly: 1 });
     expect(coverage(ds.people, TODAY)).toEqual({ have: 0, total: 1 });
   });
 });

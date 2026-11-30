@@ -344,6 +344,7 @@ function overlay(over: Partial<GradesOverlay>): GradesOverlay {
     email: 'person@ida.test',
     fullName: 'Тест Тестов',
     role: 'designer',
+    profession: 'design',
     department: 'Криэйт',
     buildCode: null,
     employmentType: 'staff',

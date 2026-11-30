@@ -286,12 +286,12 @@ describe('приведение строк', () => {
       fetchedAt: '2026-10-01T06:40:00.000Z',
     };
     const card = (email: string): GradesOverlay => ({
-      email, fullName: 'Тест Тестов', role: 'designer', department: 'Инхаус', buildCode: null,
+      email, fullName: 'Тест Тестов', role: 'designer', profession: 'design', department: 'Инхаус', buildCode: null,
       employmentType: 'staff', active: true, hiredAt: '2024-03-01', dismissedAt: null, grade: null,
       avatarUrl: null, dismissalType: null, dismissalReason: null, plannedRaise: null,
     });
     const note = (grades: GradesOverlay[]) =>
-      buildEconomicsDataset({ raw, grades, today: '2026-10-01' }).notes.hrOnlyDesign;
+      buildEconomicsDataset({ raw, grades, today: '2026-10-01' }).notes.hrOnly;
     expect(note([card('team@ida.test')])).toBe(1);
     expect(note([card('team@ida.test'), card('inhouse.new@ida.test')])).toBe(0);
   });

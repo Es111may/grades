@@ -17,7 +17,14 @@
 // последнюю удачную выборку процесса (lastGood) с меткой «Данные от …».
 
 import { loadHrDataset, type HrDataset } from './hrDataset';
-import { HR_DESIGN_POSITION_IDS, isDesignContour } from './hrRegistry';
+import {
+  HR_DESIGN_POSITION_IDS,
+  HR_PROFESSION_CONTOURS,
+  isDesignContour,
+  isProfessionContour,
+  professionPositionIds,
+} from './hrRegistry';
+import { OTHER_PROFESSIONS, type OtherProfession } from './profession';
 import { DEFAULT_TTL_MS, PAGE_BUDGET_MS, getOrCompute, makeEmailsCacheKey, withTimeout } from './perfCache';
 import type {
   CompanyStats,
@@ -30,8 +37,8 @@ import type {
 
 /** Дизайнерские позиции — из справочника сверки реестра: 9 и 20, без 29. */
 export const DESIGN_POSITION_IDS: readonly string[] = HR_DESIGN_POSITION_IDS.map(String);
-// v4: из набора HR (живой ClickHouse или слепок)
-const CACHE_PREFIX = 'hr-economics:v4';
+// v5: + справка по профессиям не из дизайна (0.85.0)
+const CACHE_PREFIX = 'hr-economics:v5';
 
 /** Последняя удачная выборка — живёт, пока жив процесс. */
 let lastGood: HrEconomicsRaw | null = null;
@@ -143,6 +150,24 @@ export function toDesignWorking(rows: Array<Record<string, Cell>>): string[] {
 }
 
 /**
+ * То же для профессий не из дизайна (lib/profession): работающие в HR на
+ * позициях профессии (HR_PROFESSION_CONTOURS, правило Lite — оттуда же), не
+ * в декрете, не архив и без даты увольнения.
+ */
+export function toProfessionWorking(
+  rows: Array<Record<string, Cell>>,
+  profession: OtherProfession,
+): string[] {
+  const out = new Set<string>();
+  for (const r of rows) {
+    const em = str(r.em).trim().toLowerCase();
+    if (!em || date(r.dismissed) || flag(r.arch) || flag(r.mat)) continue;
+    if (isProfessionContour({ positionId: r.pos, department: r.dept }, profession)) out.add(em);
+  }
+  return Array.from(out);
+}
+
+/**
  * Выборка «Экономики» из набора по email людей контура — то же, что раньше
  * давали семь SQL-запросов: учётки контура (с любой позицией) и их журнал,
  * справка по позициям 9 и 20, справочники причин, статистика компании.
@@ -182,6 +207,23 @@ export function economicsFromDataset(ds: HrDataset, emails: string[]): HrEconomi
           mat: e.maternityLeave,
         })),
     ),
+    // Справка по профессиям не из дизайна — по их позициям
+    professionWorkingEmails: (() => {
+      const positions = professionPositionIds(HR_PROFESSION_CONTOURS).map(String);
+      const rows = ds.employees
+        .filter((e) => positions.includes(e.positionId.trim()))
+        .map((e) => ({
+          em: e.email,
+          pos: e.positionId,
+          dept: e.department,
+          dismissed: e.dismissedAt,
+          arch: e.isArchive,
+          mat: e.maternityLeave,
+        }));
+      return Object.fromEntries(
+        OTHER_PROFESSIONS.map((p) => [p, toProfessionWorking(rows, p)]),
+      ) as Record<OtherProfession, string[]>;
+    })(),
     logs: ds.salaryLog
       .filter((l) => ids.has(l.employeeId))
       .map((l) => toLog({ id: l.employeeId, d: l.date, f: l.salaryFrom, t: l.salaryTo })),

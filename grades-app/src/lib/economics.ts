@@ -27,8 +27,16 @@
 //     раньше не участвуют ни в рядах, ни в расчётах, помесячный ряд
 //     начинается с этого месяца.
 // Все суммы — ₽/мес «на руки», как в HR. «Для компании» умножает интерфейс.
+//
+// Профессии (0.85.0, lib/profession). Набор считается по одной профессии:
+// дизайн, аналитика или исследования — общего итога по всем нет. Контур
+// профессии — люди «Команды» с этой профессией; у людей не из дизайна
+// уровень — ручной (manualGrade) вместо грейда, вилки — своей профессии
+// (lib/salaryBands; пока их нет — таблица уровней без вилок). Справочные
+// цифры компании (ФОТ и численность HR) — те же на всех вкладках.
 
 import { bandFor, bandState, type BandState, type SalaryBand } from './salaryBands';
+import { DESIGN, type OtherProfession, type Profession } from './profession';
 import { plannedRaiseState, type HrLogRow } from './compensation';
 import { DISMISSAL_TYPE_LABELS, isDismissalType, type DismissalType } from './dismissal';
 import { isNonGradingBuild } from './employment';
@@ -120,6 +128,11 @@ export type HrEconomicsRaw = {
    * toDesignWorking).
    */
   designWorkingEmails: string[];
+  /**
+   * То же для профессий не из дизайна — по позициям HR_PROFESSION_CONTOURS
+   * (lib/hrRegistry). Нет поля — справки нет.
+   */
+  professionWorkingEmails?: Partial<Record<OtherProfession, string[]>>;
   logs: HrLogRaw[];
   reasons: HrReasonRaw[];
   subs: HrSubRaw[];
@@ -135,6 +148,10 @@ export type GradesOverlay = {
   email: string;
   fullName: string;
   role: string;
+  /** Профессия (lib/profession): набор строится по одной. */
+  profession: string;
+  /** Уровень вручную у людей не из дизайна (код из GRADE_CODES). */
+  manualGrade?: string | null;
   department: string | null;
   buildCode: string | null;
   employmentType: string | null;
@@ -157,6 +174,8 @@ export type GradesOverlay = {
 
 export type EconomicsDataset = {
   today: string;
+  /** По какой профессии набор (lib/profession). */
+  profession: Profession;
   people: EconPerson[];
   reasons: ReasonGroup[];
   company: CompanyStats;
@@ -164,10 +183,10 @@ export type EconomicsDataset = {
     /** Люди контура, которых нет в HR: без ставок, в цифры не входят. */
     missingInHr: number;
     /**
-     * Работают в HR на дизайнерских позициях (9, 20; не Lite, не в декрете),
-     * но в «Команде» их нет — даже неактивной карточкой.
+     * Работают в HR на позициях профессии (дизайн — 9, 20; не Lite, не в
+     * декрете), но в «Команде» их нет — даже неактивной карточкой.
      */
-    hrOnlyDesign: number;
+    hrOnly: number;
   };
 };
 
@@ -328,6 +347,10 @@ export function deptFromHr(department: string): EconDept | null {
 export const HR_LEAD_POSITION = '20';
 
 function levelOf(g: GradesOverlay, positionIds: string[]): EconLevel | null {
+  // Не из дизайна — уровень вручную; ролей лида и стардиза у них нет
+  if (g.profession !== DESIGN) {
+    return g.manualGrade && g.manualGrade in GRADE_NAMES ? (g.manualGrade as GradeCode) : null;
+  }
   if (g?.role === 'lead') return 'lead';
   if (g?.role === 'stardiz') return 'stardiz';
   if (g?.role === 'designer') {
@@ -347,8 +370,15 @@ function deptOf(g: GradesOverlay, level: EconLevel | null, hrDepartment: string)
 /** Роли контура «Экономики». */
 export const ECON_ROLES = ['designer', 'stardiz', 'lead'] as const;
 
-/** Входит в «Экономику»: роль дизайна и работает или ушёл не раньше TRACK_SINCE. */
-export function inEconomicsContour(g: Pick<GradesOverlay, 'role' | 'active' | 'dismissedAt'>): boolean {
+/**
+ * Входит в «Экономику» профессии: роль контура, та же профессия (нет поля —
+ * дизайн) и работает или ушёл не раньше TRACK_SINCE.
+ */
+export function inEconomicsContour(
+  g: Pick<GradesOverlay, 'role' | 'active' | 'dismissedAt'> & { profession?: string | null },
+  profession: Profession = DESIGN,
+): boolean {
+  if ((g.profession ?? DESIGN) !== profession) return false;
   if (!(ECON_ROLES as readonly string[]).includes(g.role)) return false;
   return g.active || (!!g.dismissedAt && day(g.dismissedAt) >= TRACK_SINCE);
 }
@@ -365,7 +395,10 @@ export function buildEconPeople(input: {
   logs: HrLogRaw[];
   grades: GradesOverlay[];
   today: string;
+  /** Профессия набора; по умолчанию — дизайн. */
+  profession?: Profession;
 }): { people: EconPerson[]; missingInHr: number } {
+  const profession = input.profession ?? DESIGN;
   const byEmail = new Map<string, HrEmployeeRaw[]>();
   for (const r of input.employees) {
     const email = r.email.trim().toLowerCase();
@@ -377,7 +410,7 @@ export function buildEconPeople(input: {
   let missingInHr = 0;
   const people: EconPerson[] = [];
   for (const g of input.grades) {
-    if (!inEconomicsContour(g)) continue;
+    if (!inEconomicsContour(g, profession)) continue;
     const recs = byEmail.get(g.email.trim().toLowerCase());
     if (!recs?.length) {
       missingInHr++;
@@ -500,25 +533,34 @@ export function buildEconomicsDataset(input: {
   raw: HrEconomicsRaw;
   grades: GradesOverlay[];
   today: string;
+  /** Профессия набора; по умолчанию — дизайн. Общего итога по всем нет. */
+  profession?: Profession;
 }): EconomicsDataset {
+  const profession = input.profession ?? DESIGN;
   const { people, missingInHr } = buildEconPeople({
     employees: input.raw.employees,
     logs: input.raw.logs,
     grades: input.grades,
     today: input.today,
+    profession,
   });
-  // Работают в HR дизайнерами, а в «Команде» их нет вовсе — только число.
-  // Контур (без Lite, дизайн-инженеров и декрета) уже отобран при выборке
+  // Работают в HR на позициях профессии, а в «Команде» их нет вовсе — только
+  // число. Контур (без Lite, дизайн-инженеров и декрета) уже отобран при выборке
   const known = new Set(input.grades.map((g) => g.email.trim().toLowerCase()));
-  const hrOnlyDesign = new Set(
-    input.raw.designWorkingEmails.map((e) => e.trim().toLowerCase()).filter((e) => e && !known.has(e)),
+  const working: string[] =
+    profession === 'design'
+      ? input.raw.designWorkingEmails
+      : input.raw.professionWorkingEmails?.[profession] ?? [];
+  const hrOnly = new Set(
+    working.map((e) => e.trim().toLowerCase()).filter((e) => e && !known.has(e)),
   ).size;
   return {
     today: day(input.today),
+    profession,
     people,
     reasons: buildReasonGroups(input.raw.reasons, input.raw.subs),
     company: input.raw.company,
-    notes: { missingInHr, hrOnlyDesign },
+    notes: { missingInHr, hrOnly },
   };
 }
 
@@ -729,10 +771,11 @@ export const LEVEL_ORDER: EconLevel[] = [
 // Грейды — из GRADE_NAMES, плюс уровни ролей без грейда
 export const LEVEL_LABEL: Record<EconLevel, string> = { ...GRADE_NAMES, stardiz: 'Стардиз', lead: 'Лид' };
 
-export function bandOfLevel(level: EconLevel | null): SalaryBand | null {
+/** Вилка уровня в своей профессии (lib/salaryBands); вилок нет — null. */
+export function bandOfLevel(level: EconLevel | null, profession: Profession = DESIGN): SalaryBand | null {
   if (!level) return null;
-  if (level === 'stardiz' || level === 'lead') return bandFor({ role: level, grade: null });
-  return bandFor({ role: 'designer', grade: level });
+  if (level === 'stardiz' || level === 'lead') return bandFor({ role: level, grade: null, profession });
+  return bandFor({ role: 'designer', grade: level, profession });
 }
 
 export type LevelRowKey = EconLevel | 'none' | 'hourly';
@@ -765,16 +808,22 @@ function hireSalaries(p: EconPerson, from: string, to: string): number[] {
   return p.stints.filter((s) => s.from > from && s.from <= to).map((s) => salaryAt(p, s.from)).filter((v) => v > 0);
 }
 
-export function levelRows(people: EconPerson[], w: EconWindow): LevelRow[] {
+export function levelRows(people: EconPerson[], w: EconWindow, profession: Profession = DESIGN): LevelRow[] {
   const groups: Array<{ key: LevelRowKey; label: string; level: EconLevel | null; match: (p: EconPerson) => boolean }> = [
     ...LEVEL_ORDER.map((l) => ({ key: l, label: LEVEL_LABEL[l], level: l, match: (p: EconPerson) => !p.hourly && p.level === l })),
-    { key: 'none', label: 'Без грейда', level: null, match: (p) => !p.hourly && p.level == null },
+    // У людей не из дизайна грейдов нет — уровень вручную, и «без уровня»
+    {
+      key: 'none',
+      label: profession === DESIGN ? 'Без грейда' : 'Без уровня',
+      level: null,
+      match: (p) => !p.hourly && p.level == null,
+    },
     { key: 'hourly', label: 'Почасовщики', level: null, match: (p) => p.hourly },
   ];
   const rows: LevelRow[] = [];
   for (const g of groups) {
     const members = people.filter(g.match);
-    const band = g.key === 'hourly' ? null : bandOfLevel(g.level);
+    const band = g.key === 'hourly' ? null : bandOfLevel(g.level, profession);
     const list: LevelPerson[] = members
       .filter((p) => isActiveAt(p, w.today))
       .map((p) => {

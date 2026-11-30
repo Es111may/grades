@@ -13,6 +13,7 @@ import ExpandToggle from '@/components/ExpandToggle';
 import { formatPct } from '@/lib/compensation';
 import { fmtDate, fmtDay, fmtRate, pctDelta, plural, type LevelPerson, type LevelRow } from '@/lib/economics';
 import { DeptChip, LevelName, Rate, SheetTerm, useK } from './ui';
+import type { Profession } from '@/lib/profession';
 
 /** Шаг рисок шкалы в тысячах — 25, 50 или 100 в зависимости от размаха. */
 function niceTicks(lo: number, hi: number): number[] {
@@ -26,6 +27,11 @@ function niceTicks(lo: number, hi: number): number[] {
 const SUBLABEL: Partial<Record<LevelRow['key'], string>> = {
   none: 'Грейда в Грейдах нет',
   hourly: 'Вне медиан и вилок',
+};
+/** У людей не из дизайна (lib/profession) «без уровня» — ручной уровень не задан. */
+const SUBLABEL_OTHER: Partial<Record<LevelRow['key'], string>> = {
+  ...SUBLABEL,
+  none: 'Уровень не задан',
 };
 
 function BandStrip({ row, lo, hi, ceiling }: { row: LevelRow; lo: number; hi: number; ceiling: number | null }) {
@@ -173,8 +179,20 @@ function LevelPeople({ row }: { row: LevelRow }) {
   );
 }
 
-export default function LevelsTable({ rows, ceiling }: { rows: LevelRow[]; ceiling: number | null }) {
+export default function LevelsTable({
+  rows,
+  ceiling,
+  profession = 'design',
+}: {
+  rows: LevelRow[];
+  ceiling: number | null;
+  /** Профессия набора: у людей не из дизайна уровень — ручной. */
+  profession?: Profession;
+}) {
   const k = useK();
+  // Вилок у профессии нет (lib/salaryBands) — легенда без них, ставки как есть
+  const anyBand = rows.some((r) => r.band);
+  const sublabels = profession === 'design' ? SUBLABEL : SUBLABEL_OTHER;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const baseId = useId();
   const all = rows.flatMap((r) => [
@@ -199,15 +217,21 @@ export default function LevelsTable({ rows, ceiling }: { rows: LevelRow[]; ceili
       <div className="flex items-baseline justify-between gap-4 px-5 pt-5 pb-4">
         <h3 className="text-base font-medium text-balance">По уровням</h3>
         <div className="flex items-center gap-4 text-[11px] text-stone flex-wrap justify-end">
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald" />В вилке или ниже
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-blaze" />Выше вилки
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-1.5 rounded-full bg-emerald/30" />Вилка
-          </span>
+          {anyBand ? (
+            <>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald" />В вилке или ниже
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-blaze" />Выше вилки
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-1.5 rounded-full bg-emerald/30" />Вилка
+              </span>
+            </>
+          ) : (
+            <span className="text-ash">Вилок пока нет — фактические ставки</span>
+          )}
           <span className="flex items-center gap-1.5">
             <span className="w-0.5 h-3 rounded-full bg-ink/70" />Медиана
           </span>
@@ -280,7 +304,7 @@ export default function LevelsTable({ rows, ceiling }: { rows: LevelRow[]; ceili
           {rows.map((r, i) => {
             const isOpen = open.has(r.key);
             const id = `${baseId}-${r.key}`;
-            const sub = SUBLABEL[r.key];
+            const sub = sublabels[r.key];
             return (
               <Fragment key={r.key}>
                 <tr
