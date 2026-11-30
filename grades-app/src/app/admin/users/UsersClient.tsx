@@ -24,6 +24,20 @@ import { needsDismissalDate, todayMoscowDate } from '@/lib/userUpdate';
 import { PERSON_PARAM, parsePersonParam, withPersonParam } from '@/lib/personParam';
 import { portraitHref, type PortraitHrefPerson } from '@/lib/portraitHref';
 import type { PlannedRaiseRow } from '@/components/PlannedRaiseBadge';
+import {
+  DESIGN,
+  OTHER_PROFESSIONS,
+  PROFESSION_LABELS,
+  PROFESSION_PARAM,
+  withProfessionParam,
+  type OtherProfession,
+  type Profession,
+} from '@/lib/profession';
+import {
+  filterProfessionRows,
+  type ProfessionRow,
+  type ProfessionTeams,
+} from '@/lib/professionTeam';
 
 // ─── Ленивые куски страницы ─────────────────────────────────────────────
 // В First Load — только лидерборд (вид по умолчанию). Поп-апы 360 и
@@ -51,6 +65,9 @@ const UserModal = dynamic(() => import('./UserModal'), { loading: () => null });
 const UserCard360 = dynamic(() => import('./UserCard360'), { loading: () => null });
 const KanbanView = dynamic(() => import('./KanbanView'), { loading: KanbanLoading });
 const MatrixView = dynamic(() => import('./MatrixView'), { loading: MatrixLoading });
+// Вкладки профессий — только владельцу: их код в First Load не нужен никому
+const ProfessionTeam = dynamic(() => import('./ProfessionTeam'), { loading: () => null });
+const ProfessionCard = dynamic(() => import('./ProfessionCard'), { loading: () => null });
 
 /** Загрузка кода заранее — один раз. Повторный import() webpack берёт из
  *  кэша; если сеть упала, флаг снимаем — следующий ховер попробует снова. */
@@ -76,6 +93,8 @@ export type UserRow = {
   email: string;
   fullName: string;
   role: string;
+  /** Профессия (lib/profession). В дизайнерских видах — всегда 'design'. */
+  profession: string;
   buildId: number | null;
   build: Build | null;
   department: string | null;
@@ -222,13 +241,22 @@ const PRESENCE_OPTIONS: SegmentedOption<PresenceFilter>[] = [
  */
 const PODIUM_ENABLED = false;
 
-/** ?person=<id> в адресе — открытый поп-ап 360 (null — убрать). */
-function writePersonParam(id: number | null) {
-  const href = withPersonParam(window.location.href, id);
+/** Заменить адрес без перехода: Next подхватит его в useSearchParams. */
+function replaceHref(href: string) {
   if (href === window.location.pathname + window.location.search + window.location.hash) return;
   // state — null: тогда Next копирует своё состояние истории и обновляет
   // useSearchParams (вызов с его же state он считает своим и пропускает)
   window.history.replaceState(null, '', href);
+}
+
+/** ?person=<id> в адресе — открытый поп-ап 360 (null — убрать). */
+function writePersonParam(id: number | null) {
+  replaceHref(withPersonParam(window.location.href, id));
+}
+
+/** ?prof= в адресе — вкладка профессии (дизайн — без параметра, lib/profession). */
+function writeProfessionParam(p: Profession) {
+  replaceHref(withProfessionParam(window.location.href, p));
 }
 
 // ScopeFilter, scopeOwnerId, isMenteeOf и buildTeamOptions живут в
@@ -246,6 +274,8 @@ export default function UsersClient({
   teamStats,
   nineBox,
   attention,
+  professionTeams,
+  initialProfession = DESIGN,
 }: {
   initialUsers: UserRow[];
   builds: Build[];
@@ -259,8 +289,19 @@ export default function UsersClient({
   teamStats: TeamStats;
   nineBox: Record<string, number>;
   attention: AttentionItem[];
+  /**
+   * Люди не из дизайна по профессиям (lib/profession) — только у владельца,
+   * вошедшего сам; у остальных пропа нет вовсе, вкладок тоже.
+   */
+  professionTeams?: ProfessionTeams;
+  /** Вкладка из адреса (?prof=) — сервер проверил, что она доступна. */
+  initialProfession?: Profession;
 }) {
   const [users, setUsers] = useState<UserRow[]>(initialUsers);
+  // Вкладки профессий: «Дизайн» — всё как было; остальные — простой список
+  const [profession, setProfession] = useState<Profession>(professionTeams ? initialProfession : DESIGN);
+  const [profRows, setProfRows] = useState<ProfessionTeams | null>(professionTeams ?? null);
+  const [profCard, setProfCard] = useState<ProfessionRow | null>(null);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [presence, setPresence] = useState<PresenceFilter>('current');
   // Дефолт scope: лиды видят «Мои» (по PRD §11.2), остальные — «Все».
@@ -436,6 +477,19 @@ export default function UsersClient({
     );
   }, [ownerId, users, teamStats, nineBox, attention, meRole, meId]);
 
+  // Вкладка профессии не из дизайна (только у владельца) и её строки под
+  // «Текущие · Все» и поиск — те же правила, что у дизайнеров
+  const otherProf: OtherProfession | null =
+    profession !== 'design' && profRows ? profession : null;
+  const profFiltered = useMemo(
+    () => (otherProf && profRows ? filterProfessionRows(profRows[otherProf], presence, search) : []),
+    [otherProf, profRows, presence, search],
+  );
+  const professionOptions = useMemo<SegmentedOption<Profession>[]>(
+    () => [DESIGN, ...OTHER_PROFESSIONS].map((p) => ({ value: p, label: PROFESSION_LABELS[p] })),
+    [],
+  );
+
   function openNew() {
     setModalUser(null);
     setIsNew(true);
@@ -462,6 +516,10 @@ export default function UsersClient({
   usersRef.current = users;
   const card360Ref = useRef(card360User);
   card360Ref.current = card360User;
+  const profCardRef = useRef(profCard);
+  profCardRef.current = profCard;
+  const profRowsRef = useRef(profRows);
+  profRowsRef.current = profRows;
 
   // Только смена параметра, а не каждый рендер: сразу после клика адрес
   // ещё старый (Next применяет его в переходе), и поп-ап закрылся бы
@@ -474,23 +532,76 @@ export default function UsersClient({
     // history, и замену адреса useSearchParams бы не увидел. Без отмены:
     // запись повторно ничего не меняет, а StrictMode снял бы её вовсе
     const restore = () => {
-      window.setTimeout(() => writePersonParam(card360Ref.current?.id ?? null), 0);
+      window.setTimeout(
+        () => writePersonParam(card360Ref.current?.id ?? profCardRef.current?.id ?? null),
+        0,
+      );
     };
     const id = parsePersonParam(personParam);
     if (id === null) {
       if (personParam !== null) restore();
-      else setCard360User(null);
+      else {
+        setCard360User(null);
+        setProfCard(null);
+      }
       return;
     }
-    if (card360Ref.current?.id === id) return;
+    if (card360Ref.current?.id === id || profCardRef.current?.id === id) return;
     const row = usersRef.current.find((u) => u.id === id);
-    if (row) setCard360User(row);
-    else restore();
+    if (row) {
+      setCard360User(row);
+      return;
+    }
+    // Человек не из дизайна (у владельца) — его вкладка и урезанный поп-ап
+    for (const p of OTHER_PROFESSIONS) {
+      const other = profRowsRef.current?.[p].find((u) => u.id === id);
+      if (other) {
+        setProfession(p);
+        writeProfessionParam(p);
+        setProfCard(other);
+        return;
+      }
+    }
+    restore();
   }, [personParam]);
 
   function open360(user: UserRow) {
     setCard360User(user);
     writePersonParam(user.id);
+  }
+
+  // ?prof= без вкладок (не владелец) — убрать: адрес не должен обещать
+  // вкладку, которой нет (по нему комментарии к интерфейсу знают место)
+  useEffect(() => {
+    if (!professionTeams && new URLSearchParams(window.location.search).has(PROFESSION_PARAM)) {
+      writeProfessionParam(DESIGN);
+    }
+  }, [professionTeams]);
+
+  function openProfCard(row: ProfessionRow) {
+    setProfCard(row);
+    writePersonParam(row.id);
+  }
+
+  function closeProfCard() {
+    setProfCard(null);
+    writePersonParam(null);
+  }
+
+  function changeProfession(next: Profession) {
+    setProfession(next);
+    writeProfessionParam(next);
+  }
+
+  // Строка человека не из дизайна поменялась в поп-апе — в список и в поп-ап
+  function patchProfRow(id: number, patch: Partial<ProfessionRow>) {
+    setProfRows((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      for (const p of OTHER_PROFESSIONS) next[p] = prev[p].map((u) => (u.id === id ? { ...u, ...patch } : u));
+      return next;
+    });
+    setProfCard((curr) => (curr && curr.id === id ? { ...curr, ...patch } : curr));
   }
 
   // Чья ставка в колонке «З/п» зрителю положена — то же правило, что у
@@ -590,13 +701,32 @@ export default function UsersClient({
         </h1>
       </div>
 
-      {/* Один ряд контролов: скоуп · роль (дропдаун) · вью · поиск · добавить */}
+      {/* Профессии — только владельцу (lib/profession): своим рядом над
+          контролами, это уровень выше фильтров. «Дизайн» — всё как было */}
+      {professionTeams && (
+        <div
+          data-comment-anchor="team-professions"
+          className="flex items-center mb-3 animate-fade-up"
+          style={{ animationDelay: '50ms' }}
+        >
+          <Segmented
+            kind="tabs"
+            label="Профессия"
+            value={profession}
+            onChange={changeProfession}
+            options={professionOptions}
+          />
+        </div>
+      )}
+
+      {/* Один ряд контролов: скоуп · роль (дропдаун) · вью · поиск · добавить.
+          У профессий не из дизайна — только «Текущие · Все» и поиск */}
       <div
         data-comment-anchor="team-controls"
         className="flex items-center gap-1.5 mb-5 flex-wrap animate-fade-up"
         style={{ animationDelay: '70ms' }}
       >
-        {showScopeSwitcher && (
+        {showScopeSwitcher && !otherProf && (
           <FilterDropdown
             label="Команда"
             value={scopeFilter}
@@ -606,7 +736,9 @@ export default function UsersClient({
           />
         )}
 
-        <FilterDropdown label="Роль" value={roleFilter} options={roleOptions} onChange={setRoleFilter} />
+        {!otherProf && (
+          <FilterDropdown label="Роль" value={roleFilter} options={roleOptions} onChange={setRoleFilter} />
+        )}
 
         {/* Текущие · Все — рядом с фильтрами состава, до переключателя вида */}
         <Segmented
@@ -616,15 +748,17 @@ export default function UsersClient({
           options={PRESENCE_OPTIONS}
         />
 
-        <Segmented
-          kind="tabs"
-          label="Вид"
-          value={view}
-          onChange={switchView}
-          // Ховер/фокус вкладки — начинаем качать код вида до клика
-          onItemIntent={prefetchView}
-          options={showMatrixTab ? VIEW_OPTIONS : VIEW_OPTIONS.filter((o) => o.value !== 'matrix')}
-        />
+        {!otherProf && (
+          <Segmented
+            kind="tabs"
+            label="Вид"
+            value={view}
+            onChange={switchView}
+            // Ховер/фокус вкладки — начинаем качать код вида до клика
+            onItemIntent={prefetchView}
+            options={showMatrixTab ? VIEW_OPTIONS : VIEW_OPTIONS.filter((o) => o.value !== 'matrix')}
+          />
+        )}
 
         {/* Поиск и «Добавить» — одной группой: не хватило места — на
             следующую строку уходят вместе, кнопка одна не остаётся. Поиск
@@ -638,7 +772,7 @@ export default function UsersClient({
             placeholder="Поиск по имени"
             className="flex-1 min-w-[160px]"
           />
-          {(meRole === 'admin' || meRole === 'lead') && (
+          {(meRole === 'admin' || meRole === 'lead') && !otherProf && (
             <button
               onClick={openNew}
               onPointerEnter={prefetchUserModal}
@@ -657,6 +791,16 @@ export default function UsersClient({
           представлениями вместо резкой подмены.
           Ховер/фокус списка — намерение открыть человека: подтягиваем код
           поп-апа 360, чтобы по клику он открылся без ожидания. */}
+      {otherProf ? (
+        <div key={otherProf} className="animate-fade-up">
+          <ProfessionTeam
+            profession={otherProf}
+            rows={profFiltered}
+            searching={search.trim().length > 0}
+            onOpen={openProfCard}
+          />
+        </div>
+      ) : (
       <PrevViewHeight.Provider value={prevViewHeight}>
         <div
           key={view}
@@ -704,6 +848,9 @@ export default function UsersClient({
           )}
         </div>
       </PrevViewHeight.Provider>
+      )}
+
+      {profCard && <ProfessionCard person={profCard} onClose={closeProfCard} onChange={patchProfRow} />}
 
       {modalOpen && (
         <UserModal

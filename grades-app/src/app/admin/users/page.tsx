@@ -20,7 +20,16 @@ import { plannedRaiseState } from '@/lib/compensation';
 import { rowSalary, salaryBatchEmails } from '@/lib/teamSalary';
 import { fetchHrCompensationBatch, fetchHrLogsByEmail } from '@/lib/hrSalary';
 import { displayCompensationMap, displayLogsByEmail, loadDisplayRates } from '@/lib/salaryOverride';
-import { managesAdmins } from '@/lib/primaryAdmin';
+import {
+  DESIGN_ONLY,
+  OTHER_PROFESSIONS,
+  PROFESSION_PARAM,
+  isProfession,
+  parseProfessionParam,
+  type OtherProfession,
+} from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
+import type { ProfessionRow, ProfessionTeams } from '@/lib/professionTeam';
 import { todayMoscowIso } from '@/lib/dates';
 import { avatarSrc } from '@/lib/avatar';
 import { SEASONS, type Season } from '@/lib/assessmentSeason';
@@ -53,6 +62,8 @@ const USER_ROW_SELECT = {
   gradeFloorReason: true,
   avatarUrl: true,
   employmentType: true,
+  // Профессия — для прав на деньги (lib/compPermissions); здесь всегда дизайн
+  profession: true,
   dismissedAt: true,
   dismissalType: true,
   dismissalReason: true,
@@ -64,6 +75,34 @@ const USER_ROW_SELECT = {
   nextGradingAt: true,
   nextGradingSetAt: true,
   nextGradingSetBy: { select: { id: true, fullName: true } },
+} as const;
+
+/**
+ * Люди не из дизайна (0.85.0, lib/profession) — только владельцу, вошедшему
+ * сам. Строка лёгкая: имя, уровень вручную, отдел, даты, ставка, пересмотр.
+ */
+const OTHER_ROW_SELECT = {
+  id: true,
+  email: true,
+  fullName: true,
+  role: true,
+  profession: true,
+  specialty: true,
+  manualGrade: true,
+  department: true,
+  leadId: true,
+  hiredAt: true,
+  active: true,
+  avatarUrl: true,
+  employmentType: true,
+  dismissedAt: true,
+  dismissalType: true,
+  dismissalReason: true,
+  plannedRaiseSetAt: true,
+  plannedRaiseAt: true,
+  plannedRaiseSalary: true,
+  plannedRaiseNote: true,
+  plannedRaiseBaselineAt: true,
 } as const;
 
 type HrLogs = Map<string, { hiredAt: string | null; log: { date: string; from: number; to: number }[] }>;
@@ -79,16 +118,21 @@ type HrBatch = Awaited<ReturnType<typeof fetchHrCompensationBatch>>;
  * xpNorm), спарклайна нет, колонка «Зарплата» пустая, статус пересмотра —
  * как есть.
  */
+type ExternalPerson = {
+  id: number;
+  email: string;
+  role: string;
+  active: boolean;
+  leadId: number | null;
+  profession: string;
+  plannedRaiseSetAt: Date | null;
+};
+
 async function loadExternal(
-  usersRaw: Array<{
-    id: number;
-    email: string;
-    role: string;
-    active: boolean;
-    leadId: number | null;
-    plannedRaiseSetAt: Date | null;
-  }>,
-  me: { id: number; role: string; impersonatorId: number | null },
+  usersRaw: ExternalPerson[],
+  /** Люди не из дизайна — только у владельца (иначе пусто): им нужны только ставки. */
+  others: ExternalPerson[],
+  me: { id: number; role: string; impersonatorId: number | null; seesAllProfessions: boolean },
 ): Promise<{
   onTimeByEmail: OnTimeStatsByEmail;
   onTimeSpark: number[];
@@ -111,15 +155,18 @@ async function loadExternal(
   // Неактивных (с реестром из HR их под сотню, Phase 23.6a) в HR не
   // запрашиваем вовсе: ставки и пересмотра в их строке нет, последнюю
   // ставку поп-ап берёт сам из /compensation.
-  const viewer = { id: me.id, role: me.role };
-  const withPlan = usersRaw.filter(
+  const viewer = { id: me.id, role: me.role, seesAllProfessions: me.seesAllProfessions };
+  // Ставки и пересмотры — и дизайну, и людям не из дизайна (у владельца);
+  // «в срок» выше — только дизайнерам
+  const paid = [...usersRaw, ...others];
+  const withPlan = paid.filter(
     (u) => u.active && u.plannedRaiseSetAt && u.email && canViewCompensation(viewer, u),
   );
   // Колонка «З/п» — батч ставок по тем, чью ставку зритель видит
   // (lib/teamSalary): админу — по всей странице, лиду — по своим людям,
   // стардизу — ни по кому. Ставки — какими их видит этот зритель
   // (lib/salaryOverride): батч в кэше общий, копию под зрителя делаем здесь.
-  const salaryEmails = salaryBatchEmails(viewer, usersRaw);
+  const salaryEmails = salaryBatchEmails(viewer, paid);
   const loadHr = async (): Promise<{ hrBatch: HrBatch | null; hrLogs: HrLogs }> => {
     // Админ: журналы для плановых пересмотров — из того же батча
     if (me.role === 'admin') {
@@ -180,19 +227,64 @@ async function loadExternal(
   };
 }
 
+/**
+ * Бейдж планового пересмотра в строке: только тем, кому видны деньги
+ * человека, только у активных и только невыполненный (в HR нет повышения
+ * после постановки статуса).
+ */
+function plannedRaiseRow(
+  u: {
+    email: string;
+    active: boolean;
+    leadId: number | null;
+    profession: string;
+    plannedRaiseSetAt: Date | null;
+    plannedRaiseBaselineAt: Date | null;
+    plannedRaiseAt: Date | null;
+    plannedRaiseSalary: number | null;
+    plannedRaiseNote: string | null;
+    id: number;
+  },
+  viewer: { id: number; role: string; seesAllProfessions?: boolean } | null,
+  hrLogs: HrLogs,
+) {
+  if (!u.active || !u.plannedRaiseSetAt || !canViewCompensation(viewer, u)) return null;
+  const hr = hrLogs.get(u.email.toLowerCase());
+  const state = plannedRaiseState(
+    {
+      setAt: u.plannedRaiseSetAt.toISOString(),
+      baselineAt: u.plannedRaiseBaselineAt?.toISOString() ?? null,
+    },
+    hr?.log ?? [],
+    hr?.hiredAt ?? null,
+  );
+  if (state === 'done') return null;
+  return {
+    at: u.plannedRaiseAt?.toISOString() ?? null,
+    salary: u.plannedRaiseSalary,
+    note: u.plannedRaiseNote,
+  };
+}
+
 /** Старт сезона оценок в году — полночь UTC, как даты снапшотов NIPC. */
 function seasonStartUtc(season: Season, year: number): Date {
   const { month, day } = SEASONS[season].start;
   return new Date(Date.UTC(year, month - 1, day));
 }
 
-export default async function AdminUsersPage() {
+export default async function AdminUsersPage({
+  searchParams,
+}: {
+  searchParams?: { [PROFESSION_PARAM]?: string };
+}) {
   const me = await getCurrentUser();
   if (!me || !canAccessUsers(me.role)) redirect('/auth/signin');
 
   // Серверный фильтр: stardiz видит только своих подопечных (по stardizId
   // или leadId, если он же формальный лид). Admin/lead видят всех; фильтр
-  // «Все/Мои» накладывается на клиенте.
+  // «Все/Мои» накладывается на клиенте. Дизайнерские виды (лидерборд,
+  // канбан, 9-Box, bento, «Требует внимания») — строго дизайн, у любого
+  // зрителя, у владельца тоже (lib/profession).
   const userWhere =
     me.role === 'stardiz'
       ? {
@@ -204,6 +296,23 @@ export default async function AdminUsersPage() {
         }
       : {};
 
+  // Владелец (главный админ, вошедший сам) — тот же признак, что правка
+  // чужих админов (lib/primaryAdmin): ему — ещё и люди не из дизайна, по
+  // вкладкам профессий. Остальным их нет вовсе — даже в данных страницы.
+  const pvP =
+    me.role === 'admin'
+      ? loadProfessionViewer(me)
+      : Promise.resolve({ seesAllProfessions: false });
+  const othersP = pvP.then((pv) =>
+    pv.seesAllProfessions
+      ? prisma.user.findMany({
+          where: { profession: { in: [...OTHER_PROFESSIONS] } },
+          select: OTHER_ROW_SELECT,
+          orderBy: [{ active: 'desc' }, { fullName: 'asc' }],
+        })
+      : [],
+  );
+
   // Все чтения БД друг от друга не зависят (кроме пары «матрица → веса /
   // грейды») — одним Promise.all вместо девяти последовательных шагов.
   // Внешние источники стартуют, как только известен список людей, и идут
@@ -214,18 +323,23 @@ export default async function AdminUsersPage() {
   );
   const usersP = Promise.resolve(
     prisma.user.findMany({
-      where: userWhere,
+      where: { AND: [userWhere, DESIGN_ONLY] },
       select: USER_ROW_SELECT,
       // active desc — активные сверху, деактивированные в конце.
       orderBy: [{ active: 'desc' }, { role: 'asc' }, { fullName: 'asc' }],
     }),
   );
-  const externalP = usersP.then((list) =>
-    loadExternal(list, { id: me.id, role: me.role, impersonatorId: me.impersonatorId }),
+  const externalP = Promise.all([usersP, othersP, pvP]).then(([list, others, pv]) =>
+    loadExternal(list, others, {
+      id: me.id,
+      role: me.role,
+      impersonatorId: me.impersonatorId,
+      seesAllProfessions: pv.seesAllProfessions,
+    }),
   );
-  // Правка аккаунтов других админов (lib/primaryAdmin). Клиенту уходит только
-  // true — у остальных пропа нет вовсе.
-  const manageAdminsP = me.role === 'admin' ? managesAdmins(me) : Promise.resolve(false);
+  // Правка аккаунтов других админов (lib/primaryAdmin) — тот же признак, что
+  // у владельца. Клиенту уходит только true — у остальных пропа нет вовсе.
+  const manageAdminsP = pvP.then((pv) => pv.seesAllProfessions);
 
   // «Сегодня» — по Москве: сервер в UTC, и с 00:00 до 03:00 МСК
   // toISOString() дал бы вчерашнюю дату.
@@ -294,12 +408,12 @@ export default async function AdminUsersPage() {
     // в первом заходе после деплоя её не было бы в списке.
     ensureNonGradingBuilds().then(() => prisma.build.findMany({ orderBy: { sortOrder: 'asc' } })),
     prisma.user.findMany({
-      where: { role: { in: ['lead', 'admin'] }, active: true },
+      where: { role: { in: ['lead', 'admin'] }, active: true, ...DESIGN_ONLY },
       select: { id: true, fullName: true },
       orderBy: { fullName: 'asc' },
     }),
     prisma.user.findMany({
-      where: { role: { in: ['stardiz', 'lead', 'admin'] }, active: true },
+      where: { role: { in: ['stardiz', 'lead', 'admin'] }, active: true, ...DESIGN_ONLY },
       select: { id: true, fullName: true },
       orderBy: { fullName: 'asc' },
     }),
@@ -340,7 +454,7 @@ export default async function AdminUsersPage() {
     // Черновики: по каждому дизайнеру свежайший updatedAt — для статус-чипов
     // в лидерборде и сигнала «черновики без движения».
     prisma.assessment.findMany({
-      where: { status: 'draft' },
+      where: { status: 'draft', designer: DESIGN_ONLY },
       select: { designerId: true, updatedAt: true },
     }),
     // Скорость роста: прирост totalXp между двумя последними published-оценками
@@ -360,6 +474,7 @@ export default async function AdminUsersPage() {
     // Phase 16.2: позиция в 9-Box матрице потенциала. Используется как
     // третья компонента composite score (вес 20%).
     prisma.teamMatrixCell.findMany({
+      where: { user: DESIGN_ONLY },
       select: { userId: true, potentialLevel: true, performanceLevel: true },
     }),
     nipcBaselineP,
@@ -434,7 +549,8 @@ export default async function AdminUsersPage() {
 
   const cellByUserId = new Map(matrixCells.map((c) => [c.userId, c]));
 
-  const viewer = me?.id ? { id: me.id, role: me.role } : null;
+  const pv = await pvP;
+  const viewer = me?.id ? { id: me.id, role: me.role, seesAllProfessions: pv.seesAllProfessions } : null;
   // Стардиз видит в списке и себя, но его собственные позиция в 9-Box и
   // composite ему не показываются (свою позицию стардиз не видит и на
   // портрете): ни в строке, ни в счётчиках карты — там только подопечные.
@@ -510,6 +626,7 @@ export default async function AdminUsersPage() {
       email: u.email,
       fullName: u.fullName,
       role: u.role,
+      profession: u.profession,
       buildId: u.buildId,
       build: u.build ? { id: u.build.id, code: u.build.code, name: u.build.name } : null,
       department: u.department,
@@ -540,24 +657,7 @@ export default async function AdminUsersPage() {
         const salary = rowSalary(viewer, u, hrBatch, { grade: last?.grade ?? null, today: todayIso });
         return salary === undefined ? {} : { salary };
       })(),
-      plannedRaise: (() => {
-        if (!live || !u.plannedRaiseSetAt || !canViewCompensation(viewer, u)) return null;
-        const hr = hrLogs.get(u.email.toLowerCase());
-        const state = plannedRaiseState(
-          {
-            setAt: u.plannedRaiseSetAt.toISOString(),
-            baselineAt: u.plannedRaiseBaselineAt?.toISOString() ?? null,
-          },
-          hr?.log ?? [],
-          hr?.hiredAt ?? null,
-        );
-        if (state === 'done') return null;
-        return {
-          at: u.plannedRaiseAt?.toISOString() ?? null,
-          salary: u.plannedRaiseSalary,
-          note: u.plannedRaiseNote,
-        };
-      })(),
+      plannedRaise: plannedRaiseRow(u, viewer, hrLogs),
       nextGradingAt: u.nextGradingAt?.toISOString() ?? null,
       nextGradingSetAt: u.nextGradingSetAt?.toISOString() ?? null,
       nextGradingSetBy: u.nextGradingSetBy
@@ -794,6 +894,43 @@ export default async function AdminUsersPage() {
     });
   });
 
+  // Вкладки профессий — только владельцу (lib/profession)
+  let professionTeams: ProfessionTeams | undefined;
+  if (pv.seesAllProfessions) {
+    const others = await othersP;
+    professionTeams = { analytics: [], research: [] };
+    for (const u of others) {
+      if (!isProfession(u.profession) || u.profession === 'design') continue;
+      const row: ProfessionRow = {
+        id: u.id,
+        email: u.email,
+        fullName: u.fullName,
+        profession: u.profession as OtherProfession,
+        specialty: u.specialty,
+        role: u.role,
+        leadId: u.leadId,
+        manualGrade: u.manualGrade,
+        department: u.department,
+        hiredAt: u.hiredAt?.toISOString() ?? null,
+        active: u.active,
+        avatarUrl: avatarSrc(u),
+        employmentType: u.employmentType,
+        ...(seeDismissalDate && { dismissedAt: u.dismissedAt?.toISOString() ?? null }),
+        ...(seeDismissalStatus && {
+          dismissalType: u.dismissalType,
+          dismissalReason: u.dismissalReason,
+        }),
+        // Уровень вручную — вместо грейда для вилки своей профессии
+        ...(() => {
+          const salary = rowSalary(viewer, u, hrBatch, { grade: u.manualGrade, today: todayIso });
+          return salary === undefined ? {} : { salary };
+        })(),
+        plannedRaise: plannedRaiseRow(u, viewer, hrLogs),
+      };
+      professionTeams[u.profession as OtherProfession].push(row);
+    }
+  }
+
   const manageAdmins = await manageAdminsP;
   return (
     <UsersClient
@@ -809,6 +946,11 @@ export default async function AdminUsersPage() {
       nineBox={nineBox}
       // «Требует внимания» — все пункты, без обрезки (Pavel, 03.10.2026)
       attention={attention}
+      {...(professionTeams && {
+        professionTeams,
+        // Вкладка из адреса (?prof=) — только владельцу, у остальных её нет
+        initialProfession: parseProfessionParam(searchParams?.[PROFESSION_PARAM]) ?? 'design',
+      })}
     />
   );
 }

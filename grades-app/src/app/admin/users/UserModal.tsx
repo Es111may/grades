@@ -42,6 +42,8 @@ type UserData = {
   email: string;
   fullName: string;
   role: string;
+  /** Профессия (lib/profession): ответ API несёт её в каждой строке. */
+  profession: string;
   buildId: number | null;
   build: Build | null;
   department: string | null;

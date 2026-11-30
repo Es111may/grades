@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDownIcon, SearchIcon, StarIcon } from '@/components/icons';
+import { SearchIcon, StarIcon } from '@/components/icons';
 import EmptyState from '@/components/EmptyState';
 import { getOnTimeZone } from '@/lib/perfScore';
 import type { UserRow, GradeThreshold, TeamStats, AttentionItem } from './UsersClient';
@@ -10,8 +10,9 @@ import BuildChip, { BuildDot } from '@/components/BuildChip';
 import { PersonStatusIcon } from '@/components/GradingPlanChip';
 import AvatarWithRaise from '@/components/PlannedRaiseBadge';
 import PersonLink from '@/components/PersonLink';
-import { formatThousands } from '@/lib/compensation';
-import { compareSalaryCells, salaryCell, type SalaryCell } from '@/lib/teamSalary';
+import { SalaryTd, SortableTh } from '@/components/TeamTable';
+import { compareSalaryCells, salaryCell } from '@/lib/teamSalary';
+import { formatTenure, tenureMonths, tenureUntil } from '@/lib/tenure';
 import { isGradingExempt, isNonGradingBuild } from '@/lib/employment';
 import { gradeName } from '@/lib/types';
 
@@ -19,39 +20,6 @@ const TAXONOMIES = ['UI', 'UX', 'PRD', 'IND', 'RES'] as const;
 type TaxKey = (typeof TAXONOMIES)[number];
 
 type SortKey = 'composite' | 'name' | 'grade' | 'totalXp' | 'onTime' | 'tenure' | 'salary' | TaxKey;
-
-/** Стаж в месяцах. until — дата увольнения: у ушедших стаж до неё, а не до сегодня. */
-function tenureMonths(hiredAt: string | null, until: string | null = null): number {
-  if (!hiredAt) return -1;
-  const s = new Date(hiredAt);
-  const n = until ? new Date(until) : new Date();
-  let m = (n.getFullYear() - s.getFullYear()) * 12 + (n.getMonth() - s.getMonth());
-  if (n.getDate() < s.getDate()) m--;
-  return m;
-}
-
-/** До какой даты считать стаж: у неактивного — до увольнения, если она известна зрителю. */
-function tenureUntil(u: Pick<UserRow, 'active' | 'dismissedAt'>): string | null {
-  return !u.active && u.dismissedAt ? u.dismissedAt : null;
-}
-
-function formatTenure(months: number): string {
-  if (months < 0) return '—';
-  if (months < 1) return '<1 мес.';
-  const years = Math.floor(months / 12);
-  const m = months % 12;
-  const yearWord = (n: number) => {
-    const last = n % 10;
-    const lastTwo = n % 100;
-    if (lastTwo >= 11 && lastTwo <= 14) return 'лет';
-    if (last === 1) return 'год';
-    if (last >= 2 && last <= 4) return 'года';
-    return 'лет';
-  };
-  if (years === 0) return `${m} мес.`;
-  if (m === 0) return `${years} ${yearWord(years)}`;
-  return `${years} ${yearWord(years)} ${m} мес.`;
-}
 
 /** Без salaryVisible колонка показывает ставки всех строк (как у админа). */
 const ALL_SALARIES_VISIBLE = () => true;
@@ -236,46 +204,18 @@ export default function LeaderboardView({
     );
   }
 
+  /** Заголовок колонки с сортировкой (components/TeamTable). */
   function Th({
     keyId,
-    children,
-    align = 'left',
-    tooltip,
-    className = '',
+    ...rest
   }: {
     keyId: SortKey;
     children: React.ReactNode;
     align?: 'left' | 'center' | 'right';
-    /** Хинт к заголовку — по ховеру и по фокусу с клавиатуры. */
     tooltip?: string;
     className?: string;
   }) {
-    const active = sortKey === keyId;
-    const alignClass =
-      align === 'center'
-        ? 'text-center'
-        : align === 'right'
-          ? 'text-right'
-          : 'text-left';
-    return (
-      <th
-        onClick={() => toggleSort(keyId)}
-        className={`label-mono py-2.5 px-4 text-stone cursor-pointer select-none hover:text-ink transition-colors ${alignClass} ${className}`}
-      >
-        {/* portal: карточка таблицы — overflow: hidden, и при 1–2 строках
-            (поиск) длинный хинт «Топ» обрезался её нижним краем */}
-        <Tooltip text={tooltip ?? null} maxWidth={340} portal>
-          <span className="inline-flex items-center gap-1">
-            {children}
-            {active && (
-              <ChevronDownIcon
-                className={`w-3 h-3 text-ink ${sortDir === 'asc' ? 'rotate-180' : ''}`}
-              />
-            )}
-          </span>
-        </Tooltip>
-      </th>
-    );
+    return <SortableTh active={sortKey === keyId} dir={sortDir} onSort={() => toggleSort(keyId)} {...rest} />;
   }
 
   return (
@@ -448,19 +388,6 @@ export default function LeaderboardView({
 }
 
 /* ================= Компоненты редизайна (концепт v4) ================= */
-
-/** Ячейка «З/п»: ставка в тысячах, «—» — нет данных в HR, пусто — не свой человек. */
-function SalaryTd({ cell }: { cell: SalaryCell }) {
-  return (
-    <td className="salary-sensitive py-3 px-4 text-center tabular-nums whitespace-nowrap">
-      {typeof cell === 'number' ? (
-        formatThousands(cell)
-      ) : cell === 'none' ? (
-        <span className="text-ash">—</span>
-      ) : null}
-    </td>
-  );
-}
 
 /** «Стардиз» в колонке «Грейд» — в стиле подписи уровня, со звёздочкой. */
 function StardizMark() {
