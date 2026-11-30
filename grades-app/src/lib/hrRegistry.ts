@@ -478,6 +478,23 @@ export type RegistryConflict = {
   ambiguous?: true;
   /** name_matches_user: имя другое, совпали фамилия и дата найма. */
   bySurnameAndHire?: true;
+  /**
+   * name_matches_user: профессия по HR не та, что у человека в Грейдах
+   * (lib/profession) — пара в отчёте, но даты не трогаем.
+   */
+  otherProfession?: true;
+};
+
+/**
+ * Совпали по email, но профессия по позиции HR не та, что в Грейдах. Только
+ * справка: профессию существующим не меняем (решение владельца 30.11.2026).
+ */
+export type RegistryProfessionMismatch = {
+  userId: number;
+  hrId: string;
+  email: string;
+  hrProfession: Profession;
+  gradesProfession: string;
 };
 
 export type RegistryPlan = {
@@ -488,6 +505,8 @@ export type RegistryPlan = {
   deactivate: RegistryDeactivate[];
   /** «Проверьте вручную»: админы, ушедшие по HR. */
   manualCheck: RegistryManualCheck[];
+  /** «Профессия по HR ≠ профессия в Грейдах» — только отчёт. */
+  professionMismatch: RegistryProfessionMismatch[];
   skipExcluded: RegistryPerson[];
   /** Ушли раньше departedSince — карточку не заводим. */
   skipDepartedBefore: RegistryPerson[];
@@ -617,6 +636,7 @@ export function planRegistrySync({
     onMaternity: [],
     skipped: { hrIds: [], userIds: [] },
     skipErrors: { hrIds: [], userIds: [] },
+    professionMismatch: [],
     conflicts: [],
     stats: {
       hrRows: hr.length,
@@ -755,6 +775,17 @@ export function planRegistrySync({
     }
     plan.stats.matched++;
     for (const k of keysOf(p)) take(k, u.id);
+    // Профессия по позиции HR не та, что в Грейдах, — только справка
+    const gradesProfession = u.profession ?? 'design';
+    if (p.profession !== gradesProfession) {
+      plan.professionMismatch.push({
+        userId: u.id,
+        hrId: p.hrId,
+        email: p.email,
+        hrProfession: p.profession,
+        gradesProfession,
+      });
+    }
 
     const set: RegistryUpdate['set'] = {};
     if (!u.hiredAt && p.hiredAt) set.hiredAt = p.hiredAt;
@@ -843,6 +874,9 @@ export function planRegistrySync({
   for (const m of nameMatches) for (const id of m.userIds) claims.set(id, (claims.get(id) ?? 0) + 1);
   for (const { p, userIds, bySurnameAndHire } of nameMatches) {
     const ambiguous = userIds.length > 1 || (claims.get(userIds[0]) ?? 0) > 1;
+    // Тёзка другой профессии (lib/profession): пара остаётся в отчёте, но
+    // дату по ней не берём — это может быть другой человек
+    const otherProfession = userIds.some((id) => (userById.get(id)?.profession ?? 'design') !== p.profession);
     conflict({
       kind: 'name_matches_user',
       hrId: p.hrId,
@@ -850,8 +884,9 @@ export function planRegistrySync({
       ...(userIds.length === 1 ? { userId: userIds[0] } : { userIds }),
       ...(ambiguous ? { ambiguous: true as const } : {}),
       ...(bySurnameAndHire ? { bySurnameAndHire: true as const } : {}),
+      ...(otherProfession ? { otherProfession: true as const } : {}),
     });
-    if (ambiguous) continue;
+    if (ambiguous || otherProfession) continue;
     const u = userById.get(userIds[0]);
     if (!u || u.hiredAt || !p.hiredAt || hrByEmail.has(normalizeEmail(u.email))) continue;
     if (skipUser.has(u.id)) skippedUser.add(u.id);
@@ -907,5 +942,6 @@ export function planRegistrySync({
     (a, b) => (a.userId ?? Infinity) - (b.userId ?? Infinity) || a.email.localeCompare(b.email),
   );
   plan.conflicts.sort((a, b) => a.kind.localeCompare(b.kind) || byEmail(a, b));
+  plan.professionMismatch.sort((a, b) => a.userId - b.userId);
   return plan;
 }

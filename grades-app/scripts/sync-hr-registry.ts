@@ -366,13 +366,25 @@ export function printReport(
   for (const c of similar) {
     const pair = c.userIds ? c.userIds.map((id) => `#${id}`).join(', ') : `#${c.userId}`;
     const fill = fills.get(c.hrId);
-    const note = c.ambiguous
-      ? 'неоднозначно — только отчёт'
-      : fill
-        ? `дозаполним найм${v ? ` ${fill.set.hiredAt}` : ''}`
-        : 'однозначно, даты не трогаем';
+    const note = c.otherProfession
+      ? 'другая профессия — даты не трогаем'
+      : c.ambiguous
+        ? 'неоднозначно — только отчёт'
+        : fill
+          ? `дозаполним найм${v ? ` ${fill.set.hiredAt}` : ''}`
+          : 'однозначно, даты не трогаем';
     const how = c.bySurnameAndHire ? ' · фамилия и дата найма' : '';
     console.log(`    HR ${c.hrId}${v && c.email ? ` <${c.email}>` : ''} ↔ user ${pair}${how} · ${note}`);
+  }
+
+  // Совпали по email, а профессия по позиции HR другая — только справка:
+  // профессию существующим не меняем (решение владельца 30.11.2026)
+  console.log(`\n  Профессия по HR ≠ профессия в Грейдах — только отчёт: ${plan.professionMismatch.length}`);
+  for (const m of plan.professionMismatch) {
+    console.log(
+      `    ${who(m.userId, m.email)} · HR ${m.hrId} · по HR ${PROFESSION_LABEL[m.hrProfession] ?? m.hrProfession}, ` +
+        `в Грейдах ${PROFESSION_LABEL[m.gradesProfession] ?? m.gradesProfession}`,
+    );
   }
 
   console.log(`\n  Деактивируем — все учётки HR в архиве: ${plan.deactivate.length}`);

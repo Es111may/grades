@@ -240,3 +240,51 @@ describe('существующих людей профессия не меняе
     expect(p.update).toEqual([]);
   });
 });
+
+describe('сопоставление по имени между профессиями (ревью 0.85.0)', () => {
+  it('тёзка другой профессии — «Похоже, уже есть» с пометкой, дату не берём', () => {
+    const p = plan(
+      [hrRow({ id: 'a20', email: 'new@example.test', firstNameRu: 'Олег', lastNameRu: 'Двойнов', hiredAt: '2024-05-01' })],
+      // В Грейдах тёзка-дизайнер без даты найма и без своей учётки HR
+      [user({ id: 80, email: 'old@example.test', fullName: 'Олег Двойнов', profession: 'design', hiredAt: null })],
+    );
+    expect(p.create).toEqual([]);
+    expect(p.conflicts).toContainEqual(
+      expect.objectContaining({ kind: 'name_matches_user', userId: 80, otherProfession: true }),
+    );
+    expect(p.update).toEqual([]);
+  });
+
+  it('та же профессия — как раньше: однозначная пара получает дату найма', () => {
+    const p = plan(
+      [hrRow({ id: 'a21', email: 'new2@example.test', firstNameRu: 'Олег', lastNameRu: 'Тройнов', hiredAt: '2024-05-01' })],
+      [user({ id: 81, email: 'old2@example.test', fullName: 'Олег Тройнов', profession: 'analytics', hiredAt: null })],
+    );
+    const c = p.conflicts.find((x) => x.kind === 'name_matches_user');
+    expect(c).toBeDefined();
+    expect(c?.otherProfession).toBeUndefined();
+    expect(p.update).toEqual([{ userId: 81, hrId: 'a21', set: { hiredAt: '2024-05-01' }, byName: true }]);
+  });
+
+  it('совпали по email, а профессия по HR другая — группа отчёта, ничего не меняем', () => {
+    const p = plan(
+      [
+        hrRow({ id: 'a22', email: 'designer.in.hr.analyst@example.test', positionId: 101 }),
+        hrRow({ id: 'd22', email: 'analyst.in.hr.designer@example.test', positionId: 9 }),
+        hrRow({ id: 'a23', email: 'same@example.test', positionId: 101 }),
+      ],
+      [
+        user({ id: 90, email: 'designer.in.hr.analyst@example.test', profession: 'design' }),
+        user({ id: 91, email: 'analyst.in.hr.designer@example.test', profession: 'analytics', specialty: 'Своя' }),
+        user({ id: 92, email: 'same@example.test', profession: 'analytics', specialty: 'Своя' }),
+      ],
+    );
+    expect(p.professionMismatch).toEqual([
+      { userId: 90, hrId: 'a22', email: 'designer.in.hr.analyst@example.test', hrProfession: 'analytics', gradesProfession: 'design' },
+      { userId: 91, hrId: 'd22', email: 'analyst.in.hr.designer@example.test', hrProfession: 'design', gradesProfession: 'analytics' },
+    ]);
+    expect(p.create).toEqual([]);
+    expect(p.update).toEqual([]);
+    expect(p.deactivate).toEqual([]);
+  });
+});

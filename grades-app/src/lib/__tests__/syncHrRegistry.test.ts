@@ -565,3 +565,44 @@ describe('applyPlan — аналитика и исследования (0.85.0)'
     expect(planFingerprint(designOnly)).toBe(planFingerprint(plan));
   });
 });
+
+describe('printReport — профессии (ревью 0.85.0)', () => {
+  it('группа «Профессия по HR ≠ профессия в Грейдах» и пометка «другая профессия»', () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void lines.push(a.join(' ')));
+    const contours = {
+      analytics: { positions: { 101: 'Аналитик А' }, excludeLite: false },
+      research: { positions: {}, excludeLite: false },
+    };
+    const row = (over: Partial<HrPerson> & { id: string; email: string }): HrPerson => ({
+      firstNameRu: 'Тест',
+      lastNameRu: `Тестов-${over.id}`,
+      positionId: 101,
+      department: 'Improve',
+      hiredAt: '2024-03-01',
+      dismissedAt: '1970-01-01',
+      isArchive: 0,
+      isHourly: 0,
+      ...over,
+    });
+    const base = { active: true, role: 'designer', employmentType: 'staff', specialty: null, dismissedAt: null };
+    const p = planRegistrySync({
+      hr: [
+        row({ id: 'm1', email: 'mismatch@example.test' }),
+        row({ id: 'n1', email: 'namesake@example.test', firstNameRu: 'Ия', lastNameRu: 'Тёзкина' }),
+      ],
+      users: [
+        { ...base, id: 95, email: 'mismatch@example.test', fullName: 'Кто-то', profession: 'design', hiredAt: '2024-03-01T00:00:00.000Z' },
+        { ...base, id: 96, email: 'other@example.test', fullName: 'Ия Тёзкина', profession: 'design', hiredAt: null },
+      ],
+      excluded: [],
+      options: { today: '2026-11-30', professionContours: contours },
+    });
+    printReport(p, { verbose: false, today: '2026-11-30' });
+    const out = lines.join('\n');
+    expect(out).toContain('Профессия по HR ≠ профессия в Грейдах — только отчёт: 1');
+    expect(out).toContain('user #95 · HR m1 · по HR аналитика, в Грейдах дизайн');
+    expect(out).toContain('↔ user #96 · другая профессия — даты не трогаем');
+    expect(out).not.toContain('mismatch@example.test');
+  });
+});
