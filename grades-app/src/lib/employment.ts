@@ -29,7 +29,15 @@ export const GRADING_BUILD_WHERE = {
   code: { notIn: Array.from(NON_GRADING_BUILD_CODES) },
 };
 
-type WithEmployment = { employmentType?: string | null };
+type WithEmployment = {
+  employmentType?: string | null;
+  /**
+   * Профессия (lib/profession). Не из дизайна — вне грейдирования совсем.
+   * Нет поля — дизайн: дизайнерские выборки и так строго дизайн (DESIGN_ONLY),
+   * это вторая линия защиты.
+   */
+  profession?: string | null;
+};
 /**
  * Билд человека: связь `build` (строка Prisma, строка «Команды») или плоский
  * `buildCode` («Экономика», сессия). Поле обязательно, значение может быть
@@ -55,26 +63,31 @@ export function isNonGradingBuild(u: WithBuild): boolean {
   return code !== null && NON_GRADING_BUILD_CODES.has(code);
 }
 
+/** Человек не из дизайна (lib/profession): грейдов у него нет вовсе. */
+export function isOtherProfession(u: WithEmployment): boolean {
+  return u.profession != null && u.profession !== 'design';
+}
+
 /**
- * Вне грейдирования по формату или билду — независимо от роли и активности.
- * Там, где роль и активность уже отфильтрованы (talentDesigners, места в
- * рейтинге), этого достаточно; иначе — isGradable.
+ * Вне грейдирования по формату, билду или профессии — независимо от роли и
+ * активности. Там, где роль и активность уже отфильтрованы (talentDesigners,
+ * места в рейтинге), этого достаточно; иначе — isGradable.
  */
 export function isGradingExempt(u: WithEmployment & WithBuild): boolean {
-  return isHourly(u) || isNonGradingBuild(u);
+  return isHourly(u) || isNonGradingBuild(u) || isOtherProfession(u);
 }
 
 /**
  * Участвует в грейдировании и талантах: дизайнер или стардиз, активен,
- * не почасовщик и не в билде без грейдов.
+ * не почасовщик, не в билде без грейдов и из дизайна.
  */
 export function isGradable(u: Person): boolean {
   return (u.role === 'designer' || u.role === 'stardiz') && u.active && !isGradingExempt(u);
 }
 
 /** Дизайнер, чья работа идёт в «в срок» команды — включая почасовщиков и билды без грейдов. */
-export function countsForOnTime(u: { role: string; active: boolean }): boolean {
-  return u.role === 'designer' && u.active;
+export function countsForOnTime(u: { role: string; active: boolean; profession?: string | null }): boolean {
+  return u.role === 'designer' && u.active && !isOtherProfession(u);
 }
 
 /** Подпись-причина для билда без грейдов: «Билд «Коммуникации» — без грейдов». */
@@ -85,7 +98,8 @@ export function nonGradingBuildNote(u: WithBuild): string | null {
 }
 
 /** Текст отказа API оценок, когда isGradable = false. */
-export function notGradableError(u: WithBuild): string {
+export function notGradableError(u: WithBuild & WithEmployment): string {
+  if (isOtherProfession(u)) return 'Не из дизайна — грейдов нет';
   return nonGradingBuildNote(u) ?? 'Почасовщиков и неактивных не грейдируют';
 }
 
@@ -95,9 +109,9 @@ export function notGradableError(u: WithBuild): string {
  */
 export function canSetEmploymentType(
   me: { id: number; role: string } | null,
-  target: { role: string; leadId: number | null },
+  target: { role: string; leadId: number | null; profession?: string | null },
 ): boolean {
-  if (!me || target.role !== 'designer') return false;
+  if (!me || target.role !== 'designer' || isOtherProfession(target)) return false;
   if (me.role === 'admin') return true;
   return me.role === 'lead' && target.leadId === me.id;
 }

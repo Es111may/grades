@@ -11,6 +11,8 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canEditBonuses } from '@/lib/compPermissions';
 import { AUDIT_ACTIONS, writeAudit } from '@/lib/audit';
+import { visibleUsersWhere } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
 
 const bodySchema = z.object({
   amount: z.number().int().positive().max(10_000_000), // ₽ на руки
@@ -32,8 +34,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (Number.isNaN(paidAt.getTime())) {
     return NextResponse.json({ error: 'Некорректная дата премии' }, { status: 400 });
   }
-  const exists = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
-  if (!exists) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession)
+  const pv = await loadProfessionViewer(me);
+  const target = await prisma.user.findUnique({
+    where: { id: userId, ...visibleUsersWhere(pv) },
+    select: { id: true, leadId: true, profession: true },
+  });
+  if (!target) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!canEditBonuses({ id: me.id, role: me.role, ...pv }, target)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
 
   const bonus = await prisma.bonus.create({
     data: {

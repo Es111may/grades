@@ -28,6 +28,8 @@ import {
 } from '@/lib/compensation';
 import { fetchHrCompensation, type HrCompensation } from '@/lib/hrSalary';
 import { displayCompensationFor, loadDisplayRates } from '@/lib/salaryOverride';
+import { visibleUsersWhere } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
 
 const bodySchema = z.object({
   at: z.string().nullable().optional(),
@@ -43,13 +45,16 @@ async function guard(idParam: string) {
   const me = await getCurrentUser();
   const id = parseInt(idParam, 10);
   if (isNaN(id)) return { error: NextResponse.json({ error: 'Invalid id' }, { status: 400 }) };
+  // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession)
+  const pv = await loadProfessionViewer(me ?? null);
   const target = await prisma.user.findUnique({
-    where: { id },
+    where: { id, ...visibleUsersWhere(pv) },
     select: {
       id: true,
       email: true,
       leadId: true,
       active: true,
+      profession: true,
       plannedRaiseSetAt: true,
       plannedRaiseBaselineAt: true,
       plannedRaiseAt: true,
@@ -57,7 +62,9 @@ async function guard(idParam: string) {
     },
   });
   if (!target) return { error: NextResponse.json({ error: 'Not found' }, { status: 404 }) };
-  const viewer = me?.id ? { id: me.id, role: me.role, impersonatorId: me.impersonatorId } : null;
+  const viewer = me?.id
+    ? { id: me.id, role: me.role, impersonatorId: me.impersonatorId, ...pv }
+    : null;
   if (!viewer || !canEditPlannedRaise(viewer, target)) {
     return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
   }

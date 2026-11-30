@@ -10,6 +10,11 @@
 // страница «Загрузить ещё» приходила бы неполной, и клиент решил бы, что
 // событий больше нет.
 //
+// Люди не из дизайна (lib/profession, 0.85.0): записи с целью «такой
+// человек» видит только владелец — у остальных их нет вовсе, у админов
+// тоже. Список скрытых людей (hiddenUserIds) считает сервер
+// (lib/professionAccess → hiddenPersonIds); владельцу он пустой.
+//
 // Значения action — строками из AUDIT_ACTIONS (lib/audit): чистый модуль
 // не должен тянуть за собой Prisma.
 
@@ -26,15 +31,33 @@ export function isCompAuditAction(action: string): boolean {
 }
 
 /**
+ * Записи о скрытых людях: цель — человек из hiddenUserIds. Условие — без
+ * NOT поверх IN: у записей без цели (targetId null) NOT (… IN …) в SQL
+ * даёт NULL, и такие записи пропали бы у всех.
+ */
+function hiddenTargetsWhere(hiddenUserIds: number[]): Record<string, unknown> | null {
+  if (!hiddenUserIds.length) return null;
+  return {
+    OR: [
+      { targetType: { not: 'user' } },
+      { targetId: null },
+      { targetId: { notIn: hiddenUserIds } },
+    ],
+  };
+}
+
+/**
  * Условие Prisma для AuditLog. `compViewableUserIds` — люди, чьи деньги
  * зрителю можно видеть (посчитаны через canViewCompensation). Админу — без
- * ограничений.
+ * ограничений, кроме скрытых людей (`hiddenUserIds`, не из дизайна).
  */
 export function auditVisibilityWhere(
   viewer: Viewer,
   compViewableUserIds: number[],
+  hiddenUserIds: number[] = [],
 ): Record<string, unknown> {
-  if (viewer.role === 'admin') return {};
+  const hidden = hiddenTargetsWhere(hiddenUserIds);
+  if (viewer.role === 'admin') return hidden ? { AND: [hidden] } : {};
   const and: Record<string, unknown>[] = [
     {
       OR: [
@@ -46,6 +69,7 @@ export function auditVisibilityWhere(
   if (!canViewDismissalDate(viewer)) {
     and.push({ action: { not: DISMISSAL_UPDATED } });
   }
+  if (hidden) and.push(hidden);
   return { AND: and };
 }
 
@@ -57,7 +81,11 @@ export function canSeeAuditEntry(
   viewer: Viewer,
   entry: { action: string; targetType: string; targetId: number | null },
   compViewableUserIds: number[],
+  hiddenUserIds: number[] = [],
 ): boolean {
+  if (entry.targetType === 'user' && entry.targetId !== null && hiddenUserIds.includes(entry.targetId)) {
+    return false;
+  }
   if (viewer.role === 'admin') return true;
   if (isCompAuditAction(entry.action)) {
     const ok =

@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { uiCommentPathFilter } from '@/lib/professionAccess';
 import {
   UI_COMMENT_THREAD_SELECT,
   canDeleteUiComment,
@@ -52,9 +53,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   const comment = await prisma.uiComment.findUnique({
     where: { id },
-    select: { id: true, authorId: true, parentId: true, text: true, status: true, updatedAt: true },
+    select: { id: true, authorId: true, parentId: true, text: true, status: true, updatedAt: true, path: true },
   });
-  if (!comment) return bad('Комментарий не найден', 404);
+  // Тред на вкладке профессии или про человека не из дизайна — только
+  // владельцу (lib/profession); остальным его нет
+  if (!comment || !(await uiCommentPathFilter(me))(comment.path)) return bad('Комментарий не найден', 404);
 
   const parsed = uiCommentPatchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return bad(firstIssueMessage(parsed.error));
@@ -99,8 +102,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
   const id = parseId(params.id);
   if (!id) return bad('Некорректный id');
 
-  const comment = await prisma.uiComment.findUnique({ where: { id }, select: { id: true, authorId: true } });
-  if (!comment) return bad('Комментарий не найден', 404);
+  const comment = await prisma.uiComment.findUnique({ where: { id }, select: { id: true, authorId: true, path: true } });
+  if (!comment || !(await uiCommentPathFilter(me))(comment.path)) return bad('Комментарий не найден', 404);
   if (!canDeleteUiComment(me, comment)) return bad('Удалить комментарий может автор или админ', 403);
 
   // deleteMany: тред мог исчезнуть между проверкой и удалением — не 500

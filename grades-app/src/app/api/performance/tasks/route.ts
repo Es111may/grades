@@ -31,6 +31,7 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { fetchDesignerTasks, type FetchTasksResult } from '@/lib/clickhousePerf';
 import { getOrCompute, DEFAULT_TTL_MS } from '@/lib/perfCache';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const UNAVAILABLE = 'Данные о задачах временно недоступны';
 
@@ -54,7 +55,7 @@ export async function GET(req: NextRequest) {
 
   // Берём email и связи целевого пользователя из БД, не из query.
   const target = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     select: { id: true, email: true, leadId: true, stardizId: true },
   });
   if (!target) {

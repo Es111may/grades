@@ -210,6 +210,17 @@ model User {
   gradeFloor       String? // grade code or null
   gradeFloorReason String?
 
+  // 0.85.0 — профессия (lib/profession): 'design' | 'analytics' | 'research'.
+  // Людей не из дизайна видит только главный админ, вошедший сам; грейдов у
+  // них нет — уровень ставит он же вручную (manualGrade, код из GRADE_CODES).
+  // Дизайнерские виды берут строго 'design'. Ставит сверка с HR по позиции.
+  profession  String  @default("design")
+  manualGrade String?
+  // Должность у людей не из дизайна — метка по позиции HR («Бизнес-аналитик»,
+  // «Исследователь», «Веб-аналитик»; lib/hrRegistry → HR_PROFESSION_CONTOURS).
+  // Ставит сверка при создании; пустую дозаполняет, заполненную не трогает.
+  specialty   String?
+
   // Phase 23.4 — формат занятости. 'hourly' — почасовщик: такой же дизайнер,
   // но не грейдируется и не входит в таланты (NIPC, 9-Box, рейтинг); его
   // задачи при этом учитываются в «в срок» команды. В HR-портале такого

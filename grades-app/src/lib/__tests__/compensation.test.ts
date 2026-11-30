@@ -400,7 +400,7 @@ describe('groupEventsByYear', () => {
 });
 
 describe('права на компенсации', () => {
-  const target = { id: 30, leadId: 10 };
+  const target = { id: 30, leadId: 10, profession: 'design' };
   it('админ видит всех и вносит премии', () => {
     expect(canViewCompensation({ id: 1, role: 'admin' }, target)).toBe(true);
     expect(canEditBonuses({ id: 1, role: 'admin' })).toBe(true);
@@ -414,7 +414,7 @@ describe('права на компенсации', () => {
     expect(canViewCompensation({ id: 11, role: 'lead' }, target)).toBe(false);
   });
   it('стардиз и дизайнер — ничего, даже о себе', () => {
-    expect(canViewCompensation({ id: 20, role: 'stardiz' }, { id: 30, leadId: 20 })).toBe(false);
+    expect(canViewCompensation({ id: 20, role: 'stardiz' }, { id: 30, leadId: 20, profession: 'design' })).toBe(false);
     expect(canViewCompensation({ id: 30, role: 'designer' }, target)).toBe(false);
   });
   it('без сессии — ничего', () => {

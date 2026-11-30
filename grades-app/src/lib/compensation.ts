@@ -18,6 +18,7 @@
 //     «110 → 0 · −100%» и текущая ставка 0.
 
 import { bandFor, bandState, type BandState } from './salaryBands';
+import type { Profession } from './profession';
 
 export type HrEmployee = {
   /** Ставка из карточки сотрудника, ₽. Запасной источник, если журнала нет. */
@@ -105,12 +106,15 @@ export function buildCompensation(input: {
   log: HrLogRow[];
   bonuses: BonusRow[];
   role: string;
+  /** Грейд дизайнера или ручной уровень человека не из дизайна. */
   grade: string | null;
   employmentType?: string | null;
+  /** Профессия для вилки (lib/salaryBands); не передана — дизайн. */
+  profession?: Profession | null;
   activeInGrades: boolean;
   today: string;
 }): CompensationView {
-  const { hr, bonuses, role, grade, employmentType, activeInGrades } = input;
+  const { hr, bonuses, role, grade, employmentType, activeInGrades, profession } = input;
   const today = day(input.today);
   if (!hr) return { state: 'no_hr' };
 
@@ -169,7 +173,7 @@ export function buildCompensation(input: {
       }
     : null;
 
-  const b = bandFor({ role, grade, employmentType });
+  const b = bandFor({ role, grade, employmentType, profession });
   const band = b
     ? {
         min: b.min,

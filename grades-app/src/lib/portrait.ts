@@ -8,6 +8,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { avatarSrc } from '@/lib/avatar';
 import { calcGrade, type SkillSnapshot, type ScoreInput, type GradeThreshold } from '@/lib/grade';
 import { isGradingExempt } from '@/lib/employment';
@@ -51,6 +52,8 @@ export const PORTRAIT_DESIGNER_SELECT = {
   employmentType: true,
   leadId: true,
   stardizId: true,
+  // Права на деньги (lib/compPermissions) — от профессии; здесь всегда дизайн
+  profession: true,
   fullName: true,
   avatarUrl: true,
   buildId: true,
@@ -67,7 +70,8 @@ export type PortraitDesigner = Prisma.UserGetPayload<{
 }>;
 
 export function findPortraitDesigner(id: number): Promise<PortraitDesigner | null> {
-  return prisma.user.findUnique({ where: { id }, select: PORTRAIT_DESIGNER_SELECT });
+  // Портрет — только у дизайна (lib/profession): у остальных грейдов нет
+  return prisma.user.findUnique({ where: { id, ...DESIGN_ONLY }, select: PORTRAIT_DESIGNER_SELECT });
 }
 
 /** Кто владелец портрета — для прав на странице (ИПР, зарплата). */

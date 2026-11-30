@@ -16,6 +16,7 @@ import {
   canViewChecklists,
 } from '@/lib/checklistPermissions';
 import { writeAudit, AUDIT_ACTIONS } from '@/lib/audit';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const CreateSchema = z.object({
   title: z.string().min(1).max(500),
@@ -44,7 +45,7 @@ export async function GET(
   }
 
   const owner = await prisma.user.findUnique({
-    where: { id: ownerId },
+    where: { id: ownerId, ...DESIGN_ONLY },
     select: { id: true, role: true, leadId: true, stardizId: true },
   });
   if (!owner) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -86,7 +87,7 @@ export async function POST(
   }
 
   const owner = await prisma.user.findUnique({
-    where: { id: ownerId },
+    where: { id: ownerId, ...DESIGN_ONLY },
     select: { id: true, role: true, leadId: true, stardizId: true },
   });
   if (!owner) return NextResponse.json({ error: 'Not found' }, { status: 404 });

@@ -36,8 +36,15 @@ export const AUDIT_ACTIONS = {
   // роль и даты, без денег, типа и причины ухода (журнал видит лид).
   USER_IMPORTED_FROM_HR: 'user_imported_from_hr',
   USER_DATES_FROM_HR: 'user_dates_from_hr',
+  // 0.85.0 — пустая должность человека не из дизайна дозаполнена из HR
+  // (метка по позиции, lib/hrRegistry). Цель — такой человек: видит владелец.
+  USER_SPECIALTY_FROM_HR: 'user_specialty_from_hr',
   // Phase 23.6b — настройки «Экономики» (ориентир ФОТ, налоговая нагрузка, потолок)
   SETTINGS_UPDATED: 'settings_updated',
+  // 0.85.0 — уровень вручную у человека не из дизайна (lib/profession).
+  // В details — коды уровня до и после. Цель — такой человек, поэтому
+  // запись видит только владелец (lib/auditVisibility).
+  MANUAL_GRADE_CHANGED: 'manual_grade_changed',
   // --- Assessments ---
   ASSESSMENT_PUBLISHED: 'assessment_published',
   ASSESSMENT_REOPENED: 'assessment_reopened',
@@ -86,7 +93,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   bonus_deleted: 'Премия удалена',
   user_imported_from_hr: 'Добавлен из HR',
   user_dates_from_hr: 'Даты дозаполнены из HR',
+  user_specialty_from_hr: 'Должность дозаполнена из HR',
   settings_updated: 'Настройки изменены',
+  manual_grade_changed: 'Уровень изменён',
   assessment_published: 'Оценка опубликована',
   assessment_reopened: 'Оценка возвращена в черновик',
   assessment_deleted: 'Оценка удалена',

@@ -12,6 +12,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canViewSelfAssessment } from '@/lib/selfAssessmentPermissions';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 export async function GET(
   _req: NextRequest,
@@ -28,7 +29,7 @@ export async function GET(
   }
 
   const owner = await prisma.user.findUnique({
-    where: { id: ownerId },
+    where: { id: ownerId, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true, leadId: true, stardizId: true },
   });
   if (!owner) return NextResponse.json({ error: 'Not found' }, { status: 404 });

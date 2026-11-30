@@ -23,14 +23,20 @@ import { fetchHrCompensation } from '@/lib/hrSalary';
 import { displayCompensationFor, loadDisplayRates } from '@/lib/salaryOverride';
 import { isHourly, isNonGradingBuild } from '@/lib/employment';
 import { todayMoscowIso } from '@/lib/dates';
+import { isDesign, visibleUsersWhere } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
+import { bandProfession } from '@/lib/salaryBands';
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   const me = await getCurrentUser();
   const id = parseInt(params.id, 10);
   if (isNaN(id)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
 
+  // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession):
+  // остальным 404, как несуществующего
+  const pv = await loadProfessionViewer(me);
   const target = await prisma.user.findUnique({
-    where: { id },
+    where: { id, ...visibleUsersWhere(pv) },
     select: {
       id: true,
       email: true,
@@ -38,6 +44,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       leadId: true,
       active: true,
       employmentType: true,
+      profession: true,
+      manualGrade: true,
       // Билд без грейдов — вилки по грейду нет, как в «Экономике»
       build: { select: { code: true } },
       plannedRaiseSetAt: true,
@@ -51,7 +59,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   });
   if (!target) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const viewer = me?.id ? { id: me.id, role: me.role } : null;
+  const viewer = me?.id ? { id: me.id, role: me.role, ...pv } : null;
   if (!canViewCompensation(viewer, target)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -61,7 +69,8 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   // её видит этот зритель (lib/salaryOverride), из неё и всё ниже.
   const [lastAssessment, hr] = await Promise.all([
     prisma.assessment.findFirst({
-      where: { designerId: id, status: 'published' },
+      // Оценки — только у дизайна; у остальных уровень вручную
+      where: { designerId: id, status: 'published', designer: { profession: 'design' } },
       orderBy: { publishedAt: 'desc' },
       select: { effectiveGrade: true },
     }),
@@ -89,9 +98,15 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         log: hr.log,
         bonuses,
         role: target.role,
-        // У билда без грейдов («Коммуникации») грейда нет — и вилки тоже,
-        // даже если осталась оценка из прошлого билда
-        grade: isNonGradingBuild(target) ? null : lastAssessment?.effectiveGrade ?? null,
+        // Не из дизайна — уровень вручную и вилки своей профессии
+        // (lib/salaryBands). У билда без грейдов («Коммуникации») грейда нет —
+        // и вилки тоже, даже если осталась оценка из прошлого билда
+        grade: !isDesign(target)
+          ? target.manualGrade
+          : isNonGradingBuild(target)
+            ? null
+            : lastAssessment?.effectiveGrade ?? null,
+        profession: bandProfession(target),
         employmentType: target.employmentType,
         activeInGrades: target.active,
         today,
@@ -123,7 +138,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     planned: hr ? planned : { ...planned, state: planned.setAt ? 'active' : 'none' },
     can: {
       editPlanned: canEditPlannedRaise(viewer, target),
-      editBonuses: canEditBonuses(viewer),
+      editBonuses: canEditBonuses(viewer, target),
     },
   });
 }

@@ -15,7 +15,8 @@
  *                              (для «загрузить ещё», т.к. сортировка desc)
  *
  * Права:
- *   - admin — видит всё
+ *   - admin — видит всё, кроме записей о людях не из дизайна — их видит
+ *             только владелец (lib/profession)
  *   - lead  — только actorId=me ИЛИ target=user из его подопечных; деньги
  *             (плановый пересмотр, премии) — только про тех, чьи деньги ему
  *             можно видеть (lib/auditVisibility)
@@ -29,6 +30,8 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canViewCompensation } from '@/lib/compPermissions';
 import { auditVisibilityWhere } from '@/lib/auditVisibility';
+import { DESIGN_ONLY } from '@/lib/profession';
+import { hiddenPersonIds, loadProfessionViewer } from '@/lib/professionAccess';
 
 const PAGE_SIZE = 50;
 
@@ -55,8 +58,8 @@ export async function GET(req: NextRequest) {
   let compViewableIds: number[] = [];
   if (me.role === 'lead') {
     const reportees = await prisma.user.findMany({
-      where: { OR: [{ leadId: me.id }, { stardizId: me.id }] },
-      select: { id: true, leadId: true },
+      where: { OR: [{ leadId: me.id }, { stardizId: me.id }], ...DESIGN_ONLY },
+      select: { id: true, leadId: true, profession: true },
     });
     const ids = reportees.map((u) => u.id);
     compViewableIds = reportees.filter((u) => canViewCompensation(viewer, u)).map((u) => u.id);
@@ -100,7 +103,9 @@ export async function GET(req: NextRequest) {
 
   // Деньги и увольнение — поверх скоупа, условием в запросе, а не фильтром
   // после выборки: иначе «Загрузить ещё» решило бы, что событий больше нет.
-  const visibilityFilter = auditVisibilityWhere(viewer, compViewableIds);
+  // Люди не из дизайна — только владельцу (lib/profession)
+  const hidden = await hiddenPersonIds(await loadProfessionViewer(me));
+  const visibilityFilter = auditVisibilityWhere(viewer, compViewableIds, hidden);
 
   const where = {
     AND: [scopeFilter, userFilter, visibilityFilter].filter((x) => Object.keys(x).length > 0),

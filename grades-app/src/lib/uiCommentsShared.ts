@@ -9,6 +9,7 @@
 
 import { z } from 'zod';
 import { PERSON_ID_RE, PERSON_PARAM } from './personParam';
+import { PROFESSION_PARAM, PROFESSION_PARAM_RE } from './profession';
 
 // ── Пределы ──────────────────────────────────────────────────────────────
 
@@ -154,7 +155,13 @@ type PathParam = {
  * API находит поп-апы страницы).
  */
 export const UI_COMMENT_PATH_PARAMS: Readonly<Record<string, Readonly<Record<string, PathParam>>>> = {
-  '/admin/users': { [PERSON_PARAM]: { re: PERSON_ID_RE, popup: true } },
+  // ?prof= — вкладка профессии (lib/profession): другая страница, не поп-ап.
+  // Треды на ней и в поп-апах её людей видит только владелец
+  '/admin/users': {
+    [PROFESSION_PARAM]: { re: PROFESSION_PARAM_RE },
+    [PERSON_PARAM]: { re: PERSON_ID_RE, popup: true },
+  },
+  '/admin/economics': { [PROFESSION_PARAM]: { re: PROFESSION_PARAM_RE } },
   '/admin/lead-reviews': { userId: { re: PERSON_ID_RE } },
   '/admin/lead-reviews/new': { userId: { re: PERSON_ID_RE } },
   '/lead/portrait': { id: { re: PERSON_ID_RE } },
@@ -233,6 +240,28 @@ export function uiCommentPlaceHref(currentHref: string, path: string): string {
   for (const [key, rule] of Object.entries(rules)) if (rule.popup) url.searchParams.delete(key);
   for (const [key, value, rule] of params) if (rule.popup) url.searchParams.set(key, value);
   return `${url.pathname}${url.search}`;
+}
+
+/** Параметры места, значение которых — id человека (поп-ап, портрет, оценка, 360). */
+const PERSON_ID_PARAMS: ReadonlySet<string> = new Set([PERSON_PARAM, 'id', 'userId']);
+
+/**
+ * Виден ли тред зрителю с точки зрения профессий (lib/profession): кто не
+ * видит всех — тому не видны треды на вкладке профессии (?prof=) и про
+ * скрытых людей (id человека в параметрах места). Права ролей — отдельно
+ * (canUseUiComments).
+ */
+export function uiCommentPathVisible(
+  path: string,
+  viewer: { seesAllProfessions: boolean },
+  hiddenPersonIds: readonly number[],
+): boolean {
+  if (viewer.seesAllProfessions) return true;
+  for (const [key, value] of splitPath(path).params) {
+    if (key === PROFESSION_PARAM) return false;
+    if (PERSON_ID_PARAMS.has(key) && hiddenPersonIds.includes(Number(value))) return false;
+  }
+  return true;
 }
 
 /** Один и тот же путь после нормализации (в БД бывают и старые, до правила). */

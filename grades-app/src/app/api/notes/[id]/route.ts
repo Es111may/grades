@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 export async function DELETE(
   _req: NextRequest,
@@ -23,8 +24,8 @@ export async function DELETE(
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
-  const note = await prisma.designerNote.findUnique({
-    where: { id: noteId },
+  const note = await prisma.designerNote.findFirst({
+    where: { id: noteId, designer: DESIGN_ONLY },
     select: { id: true, authorId: true },
   });
   if (!note) return NextResponse.json({ error: 'Not found' }, { status: 404 });

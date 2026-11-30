@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { currentCycle } from '@/lib/cycle';
 import { writeAudit, AUDIT_ACTIONS } from '@/lib/audit';
 import { canGradeDesigner } from '@/lib/permissions';
@@ -29,8 +30,9 @@ export async function POST(
 
   const refId = parseInt(params.id, 10);
   if (isNaN(refId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
-  const ref = await prisma.assessment.findUnique({
-    where: { id: refId },
+  // Оценки — только у дизайна (lib/profession)
+  const ref = await prisma.assessment.findFirst({
+    where: { id: refId, designer: DESIGN_ONLY },
     include: {
       designer: {
         select: {

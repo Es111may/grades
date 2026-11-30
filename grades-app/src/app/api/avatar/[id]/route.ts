@@ -7,6 +7,8 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { avatarCache, avatarVersion, renderAvatar } from '@/lib/avatar';
 import { parseAvatarSize } from '@/lib/avatarShared';
+import { canSeePerson } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
 
 /**
  * GET /api/avatar/[id]?v=<версия>&s=<48|96|192|256>
@@ -34,9 +36,14 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
   const row = await prisma.user.findUnique({
     where: { id: userId },
-    select: { avatarUrl: true },
+    select: { avatarUrl: true, profession: true },
   });
   if (!row?.avatarUrl) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+  // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession).
+  // Владельца проверяем лишь для таких: дизайнерские аватары — без запроса
+  if (!canSeePerson({ seesAllProfessions: false }, row) && !canSeePerson(await loadProfessionViewer(me), row)) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 

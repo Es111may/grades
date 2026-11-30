@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canEditSelfAssessment } from '@/lib/selfAssessmentPermissions';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const MAX_PER_SKILL = 20;
 
@@ -44,7 +45,7 @@ export async function POST(
   }
 
   const owner = await prisma.user.findUnique({
-    where: { id: ownerId },
+    where: { id: ownerId, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true, leadId: true, stardizId: true },
   });
   if (!owner) return NextResponse.json({ error: 'Not found' }, { status: 404 });

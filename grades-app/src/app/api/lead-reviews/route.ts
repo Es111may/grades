@@ -8,6 +8,7 @@ import { getCurrentUser } from '@/lib/session';
 import { parseLeadReviewCsv } from '@/lib/parseLeadReviewCsv';
 import { SURVEY_VERSION } from '@/lib/leadSurvey';
 import { writeAudit, AUDIT_ACTIONS } from '@/lib/audit';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const createSchema = z.object({
   targetUserId: z.number().int().positive(),
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
 
   const { targetUserId, period, rawCsv } = parsed.data;
 
-  const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+  const target = await prisma.user.findUnique({ where: { id: targetUserId, ...DESIGN_ONLY } });
   if (!target) {
     return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 });
   }

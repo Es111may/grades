@@ -14,6 +14,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 export async function GET() {
   const me = await getCurrentUser();
@@ -52,7 +53,7 @@ export async function GET() {
 
   // Все дизайнеры/стардизы — с признаком наличия опубликованного грейда.
   const designers = await prisma.user.findMany({
-    where: { role: { in: ['designer', 'stardiz'] } },
+    where: { role: { in: ['designer', 'stardiz'] }, ...DESIGN_ONLY },
     select: {
       id: true,
       fullName: true,

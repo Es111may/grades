@@ -16,6 +16,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from './db';
 import { writeAudit } from './audit';
 import { canSwitchToUser } from './permissions';
+import { isDesign } from './profession';
 import {
   isRefreshDue,
   resolveSessionRefresh,
@@ -44,7 +45,8 @@ if (isDevAuth) {
           where: { email: credentials.email.toLowerCase() },
           include: { build: true },
         });
-        if (!user || !user.active) return null;
+        // Люди не из дизайна в Грейды не входят (lib/profession)
+        if (!user || !user.active || !isDesign(user)) return null;
         return userToAuthPayload(user);
       },
     }),
@@ -141,7 +143,9 @@ providers.push(
         where: { email: credentials.email.toLowerCase().trim() },
         include: { build: true },
       });
-      if (!user || !user.active || !user.passwordHash) return null;
+      // Люди не из дизайна в Грейды не входят (lib/profession): их видит
+      // только владелец, и пароля им не выдают
+      if (!user || !user.active || !user.passwordHash || !isDesign(user)) return null;
       const ok = await bcrypt.compare(credentials.password, user.passwordHash);
       if (!ok) return null;
       return userToAuthPayload(user);

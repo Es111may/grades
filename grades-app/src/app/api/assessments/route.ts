@@ -7,6 +7,7 @@ import { getCurrentUser } from '@/lib/session';
 import { canGradeDesigner } from '@/lib/permissions';
 import { isGradable, notGradableError } from '@/lib/employment';
 import { validateScores } from '@/lib/assessmentScores';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 /** Кого грейдируют: для canGradeDesigner и isGradable. */
 const designerSelect = {
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
   // GET здесь создаёт черновик — это запись, поэтому права как у оценки:
   // только тот, кто грейдирует этого человека.
   const designer = await prisma.user.findUnique({
-    where: { id: designerId },
+    where: { id: designerId, ...DESIGN_ONLY },
     select: designerSelect,
   });
   if (!designer) {
@@ -132,8 +133,9 @@ export async function POST(req: NextRequest) {
   }
   const { assessmentId, scores, leadComment } = parsed.data;
 
-  const assessment = await prisma.assessment.findUnique({
-    where: { id: assessmentId },
+  // Оценки — только у дизайна (lib/profession)
+  const assessment = await prisma.assessment.findFirst({
+    where: { id: assessmentId, designer: DESIGN_ONLY },
     select: {
       id: true,
       status: true,

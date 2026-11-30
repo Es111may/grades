@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { z } from 'zod';
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
@@ -12,9 +13,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
   }
 
   const designerId = parseInt(params.id, 10);
+  if (isNaN(designerId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
 
+  // Заметки — только про дизайнеров (lib/profession): остальных здесь нет
   const notes = await prisma.designerNote.findMany({
-    where: { designerId },
+    where: { designerId, designer: DESIGN_ONLY },
     include: { author: { select: { fullName: true } } },
     orderBy: { createdAt: 'desc' },
   });
@@ -33,6 +36,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }
 
   const designerId = parseInt(params.id, 10);
+  if (isNaN(designerId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
+  // Заметки — только про дизайнеров (lib/profession)
+  const designer = await prisma.user.findUnique({
+    where: { id: designerId, ...DESIGN_ONLY },
+    select: { id: true },
+  });
+  if (!designer) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const body = await req.json();
   const parsed = noteSchema.safeParse(body);
   if (!parsed.success) {

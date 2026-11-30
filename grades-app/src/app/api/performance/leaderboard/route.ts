@@ -17,6 +17,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { fetchOnTimeStatsByEmail } from '@/lib/clickhousePerfBatch';
 
 export async function GET() {
@@ -36,8 +37,9 @@ export async function GET() {
         }
       : { role: 'designer' as const, active: true };
 
+  // Перформанс — только дизайн (lib/profession)
   const designers = await prisma.user.findMany({
-    where,
+    where: { ...where, ...DESIGN_ONLY },
     select: { id: true, email: true },
   });
 

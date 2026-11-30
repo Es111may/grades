@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth';
 import { authOptions, isUsingDevAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { getDashboardForRole } from '@/lib/session';
 import SignInForm from './SignInForm';
 import TitleAurora from '@/components/TitleAurora';
@@ -23,7 +24,8 @@ export default async function SignInPage({
   let devUsers: Array<{ email: string; fullName: string; role: string; buildName: string | null }> = [];
   if (isUsingDevAuth) {
     const users = await prisma.user.findMany({
-      where: { active: true },
+      // Люди не из дизайна в Грейды не входят (lib/profession)
+      where: { active: true, ...DESIGN_ONLY },
       include: { build: true },
       orderBy: [{ role: 'asc' }, { fullName: 'asc' }],
     });

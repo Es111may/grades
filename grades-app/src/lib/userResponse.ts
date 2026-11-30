@@ -18,7 +18,10 @@ import { canViewCompensation } from './compPermissions';
 import { canViewDismissalDate, canViewDismissalStatus } from './dismissal';
 import { avatarSrc } from './avatar';
 
-type Viewer = { id: number; role: string } | null;
+// seesAllProfessions — владелец, вошедший сам (lib/profession): ему видны
+// деньги людей не из дизайна. Строки таких людей другим не уходят вовсе —
+// роуты отсекают их запросом (visibleUsersWhere) и 404.
+type Viewer = { id: number; role: string; seesAllProfessions?: boolean } | null;
 
 const PLANNED_RAISE_KEYS = [
   'plannedRaiseSetAt',
@@ -28,7 +31,9 @@ const PLANNED_RAISE_KEYS = [
   'plannedRaiseSetById',
 ] as const;
 
-export function userForViewer<T extends { id: number; leadId: number | null }>(
+export function userForViewer<
+  T extends { id: number; leadId: number | null; profession: string | null | undefined },
+>(
   user: T,
   me: Viewer,
 ): Partial<T> {

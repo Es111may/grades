@@ -6,6 +6,7 @@ import { avatarVersion } from '../avatar';
 const row = {
   id: 7,
   leadId: 10,
+  profession: 'design',
   email: 'test@example.com',
   fullName: 'Тест Тестов',
   passwordHash: '$2a$10$fake',

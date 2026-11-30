@@ -146,3 +146,35 @@ export function selfEditLockedFields(
       comparable(k, data[k]) !== comparable(k, existing[k]),
   );
 }
+
+/**
+ * Поля карточки, которых у человека не из дизайна нет (lib/profession):
+ * лидские права, команда лида и стардиза, билд, грейды и всё про них.
+ * Роль у такого человека — только «дизайнер» (внутренняя: прав у неё нет).
+ */
+const OTHER_PROFESSION_LOCKED_FIELDS: readonly string[] = [
+  'role',
+  'buildId',
+  'leadId',
+  'stardizId',
+  'gradeFloor',
+  'gradeFloorReason',
+  'nextGradingAt',
+  'employmentType',
+];
+
+/**
+ * Поля из OTHER_PROFESSION_LOCKED_FIELDS, которые запрос меняет
+ * относительно текущих значений. Пусто — правку можно пропускать дальше.
+ */
+export function otherProfessionLockedFields(
+  data: Record<string, unknown>,
+  existing: Record<string, unknown>,
+): string[] {
+  return Object.keys(data).filter(
+    (k) =>
+      data[k] !== undefined &&
+      OTHER_PROFESSION_LOCKED_FIELDS.includes(k) &&
+      comparable(k, data[k]) !== comparable(k, existing[k]),
+  );
+}

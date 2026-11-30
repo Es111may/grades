@@ -24,11 +24,14 @@ import { GRADE_CODES } from '@/lib/types';
 import { parseAvatarInput } from '@/lib/avatarShared';
 import { AUDIT_ACTIONS } from '@/lib/audit';
 import { deactivationWrites } from '@/lib/deactivation';
+import { DESIGN_ONLY, isDesign, visibleUsersWhere } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
 import {
   canHaveGradingDate,
   gradingDateChange,
   mentorError,
   needsDismissalDate,
+  otherProfessionLockedFields,
   selfEditLockedFields,
   todayMoscowDate,
 } from '@/lib/userUpdate';
@@ -86,7 +89,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 
   const input = parsed.data;
-  const existing = await prisma.user.findUnique({ where: { id: userId } });
+  // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession);
+  // остальным его нет: 404, как несуществующего
+  const pv = await loadProfessionViewer(me);
+  const existing = await prisma.user.findUnique({ where: { id: userId, ...visibleUsersWhere(pv) } });
   if (!existing) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
@@ -95,8 +101,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // следов в журнале. Сравниваем с текущими значениями, а не с присутствием
   // поля: модалка шлёт карточку целиком, и неизменённые поля права не требуют.
   // manageAdmins — аккаунты других админов (lib/primaryAdmin), из БД.
-  const viewer = { id: me.id, role: me.role, manageAdmins: await managesAdmins(me) };
+  const viewer = {
+    id: me.id,
+    role: me.role,
+    manageAdmins: await managesAdmins(me),
+    seesAllProfessions: pv.seesAllProfessions,
+  };
   const isAdmin = me.role === 'admin';
+
+  // Не из дизайна: роль только «дизайнер» (лидских прав нет), ничего про
+  // грейды, команду лида и билд — этих полей у такого человека нет
+  if (!isDesign(existing)) {
+    const locked = otherProfessionLockedFields(input, existing);
+    if (locked.length > 0) {
+      return NextResponse.json(
+        { error: `У людей не из дизайна этого нет: ${locked.join(', ')}` },
+        { status: 400 },
+      );
+    }
+  }
 
   // Лид правит только своих дизайнеров и стардизов (решение Pavel). Свою
   // карточку — только имя и аватар: остальное в ней меняет админ. Другого
@@ -430,8 +453,9 @@ function forbiddenText(role: string): string {
 }
 
 function findMentor(id: number) {
+  // Лид и стардиз — только из дизайна (lib/profession)
   return prisma.user.findUnique({
-    where: { id },
+    where: { id, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true },
   });
 }
@@ -478,9 +502,18 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
       );
     }
 
-    const target = await prisma.user.findUnique({ where: { id: userId } });
+    const pvHard = await loadProfessionViewer(me);
+    const target = await prisma.user.findUnique({ where: { id: userId, ...visibleUsersWhere(pvHard) } });
     if (!target) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    }
+    // Не из дизайна — только деактивация (lib/profession): после удаления
+    // записи «Действий» о человеке потеряли бы цель и стали видны всем
+    if (!isDesign(target)) {
+      return NextResponse.json(
+        { error: 'Карточку не из дизайна можно только деактивировать' },
+        { status: 400 },
+      );
     }
     // Другого админа — только с manageAdmins (lib/primaryAdmin)
     if (!canDeleteUser({ id: me.id, role: me.role, manageAdmins: await managesAdmins(me) }, target)) {
@@ -615,14 +648,21 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   }
 
   // Деактивация: лид — только своих дизайнеров и стардизов, админ — любого.
+  // Человек не из дизайна — только владельцу (lib/profession), иначе 404.
+  const pv = await loadProfessionViewer(me);
   const target = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...visibleUsersWhere(pv) },
     select: { id: true, role: true, leadId: true, active: true, hiredAt: true, dismissedAt: true },
   });
   if (!target) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
-  const viewer = { id: me.id, role: me.role, manageAdmins: await managesAdmins(me) };
+  const viewer = {
+    id: me.id,
+    role: me.role,
+    manageAdmins: await managesAdmins(me),
+    seesAllProfessions: pv.seesAllProfessions,
+  };
   if (!canDeactivateUser(viewer, target)) {
     return NextResponse.json(
       {
@@ -658,9 +698,11 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
 }
 
 /** Ответ деактивации: строка под зрителя + дата увольнения, если её можно видеть. */
-function deactivatedResponse<T extends { id: number; leadId: number | null }>(
+function deactivatedResponse<
+  T extends { id: number; leadId: number | null; profession: string | null | undefined },
+>(
   user: T | null,
-  viewer: { id: number; role: string },
+  viewer: { id: number; role: string; seesAllProfessions?: boolean },
 ) {
   if (!user) return NextResponse.json({ ok: true });
   const row = userForViewer(user, viewer) as Partial<T> & { dismissedAt?: Date | null };

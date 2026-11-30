@@ -10,9 +10,12 @@
 
 import { buildCompensation } from './compensation';
 import { canViewCompensation } from './compPermissions';
+import { bandProfession } from './salaryBands';
 import type { HrCompensation } from './hrSalary';
 
-type Viewer = { id: number; role: string } | null;
+// seesAllProfessions — владелец, вошедший сам (lib/profession): ему видны
+// ставки людей не из дизайна (их список на «Команде» — тоже через rowSalary)
+type Viewer = { id: number; role: string; seesAllProfessions?: boolean } | null;
 
 type Person = {
   id: number;
@@ -21,6 +24,8 @@ type Person = {
   active: boolean;
   leadId: number | null;
   employmentType?: string | null;
+  /** Профессия (lib/profession) — обязательна: от неё права и вилка. */
+  profession: string | null | undefined;
 };
 
 /**
@@ -29,7 +34,7 @@ type Person = {
  */
 export function salaryBatchEmails(
   viewer: Viewer,
-  people: ReadonlyArray<Pick<Person, 'id' | 'email' | 'active' | 'leadId'>>,
+  people: ReadonlyArray<Pick<Person, 'id' | 'email' | 'active' | 'leadId' | 'profession'>>,
 ): string[] {
   return people
     .filter((u) => u.active && u.email && canViewCompensation(viewer, u))
@@ -59,8 +64,10 @@ export function rowSalary(
     log: c.log,
     bonuses: [],
     role: person.role,
+    // Грейд дизайнера или ручной уровень человека не из дизайна
     grade: ctx.grade,
     employmentType: person.employmentType,
+    profession: bandProfession(person),
     activeInGrades: person.active,
     today: ctx.today,
   });

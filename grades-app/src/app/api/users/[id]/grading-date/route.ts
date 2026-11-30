@@ -23,6 +23,7 @@ import { canSetGradingDate } from '@/lib/gradingPlan';
 import { AUDIT_ACTIONS } from '@/lib/audit';
 import { canHaveGradingDate, gradingDateChange } from '@/lib/userUpdate';
 import { nonGradingBuildNote } from '@/lib/employment';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const putSchema = z.object({
   nextGradingAt: z.string().nullable(),
@@ -52,7 +53,7 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   }
 
   const target = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     select: {
       id: true,
       role: true,

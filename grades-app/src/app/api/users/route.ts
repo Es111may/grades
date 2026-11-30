@@ -14,6 +14,8 @@ import { DISMISSAL_TYPES, canEditDismissal } from '@/lib/dismissal';
 import { userForViewer } from '@/lib/userResponse';
 import { parseAvatarInput } from '@/lib/avatarShared';
 import { mentorError } from '@/lib/userUpdate';
+import { DESIGN_ONLY, visibleUsersWhere } from '@/lib/profession';
+import { loadProfessionViewer } from '@/lib/professionAccess';
 
 const createUserSchema = z.object({
   email: z.string().email(),
@@ -45,7 +47,10 @@ export async function GET() {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
+  // Люди не из дизайна — только владельцу, вошедшему сам (lib/profession)
+  const pv = await loadProfessionViewer(me);
   const users = await prisma.user.findMany({
+    where: visibleUsersWhere(pv),
     include: {
       build: true,
       lead: { select: { id: true, fullName: true } },
@@ -56,7 +61,7 @@ export async function GET() {
 
   // Записи целиком — вырезаем то, что зрителю видеть нельзя (увольнение,
   // плановый пересмотр чужих людей, хэш пароля), см. lib/userResponse.
-  const viewer = { id: me.id!, role: me.role };
+  const viewer = { id: me.id!, role: me.role, ...pv };
   return NextResponse.json(users.map((u) => userForViewer(u, viewer)));
 }
 
@@ -199,8 +204,9 @@ export async function POST(req: NextRequest) {
 
 /** Кандидат в лиды/стардизы — для mentorError. */
 function findMentor(id: number) {
+  // Лид и стардиз — только из дизайна: людей не из дизайна в этих ролях нет
   return prisma.user.findUnique({
-    where: { id },
+    where: { id, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true },
   });
 }

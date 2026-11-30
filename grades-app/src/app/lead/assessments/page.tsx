@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { avatarSrc } from '@/lib/avatar';
 import AssessmentsClient, {
   type AssessmentRow,
@@ -56,7 +57,8 @@ export default async function LeadAssessmentsPage() {
 
   const [assessments, drafts] = await Promise.all([
     prisma.assessment.findMany({
-      where: { ...publishedWhere, status: 'published' },
+      // Оценки — только у дизайна (lib/profession)
+      where: { AND: [publishedWhere, { status: 'published', designer: { is: DESIGN_ONLY } }] },
       orderBy: { publishedAt: 'desc' },
       select: {
         id: true,
@@ -69,7 +71,7 @@ export default async function LeadAssessmentsPage() {
       },
     }),
     prisma.assessment.findMany({
-      where: { ...draftWhere, status: 'draft' },
+      where: { AND: [draftWhere, { status: 'draft', designer: { is: DESIGN_ONLY } }] },
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,

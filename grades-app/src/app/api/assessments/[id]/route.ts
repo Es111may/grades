@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { calcGrade, type SkillSnapshot, type ScoreInput, type GradeThreshold } from '@/lib/grade';
 import { writeAudit, AUDIT_ACTIONS } from '@/lib/audit';
 import { canGradeDesigner } from '@/lib/permissions';
@@ -28,8 +29,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
-  const assessment = await prisma.assessment.findUnique({
-    where: { id: assessmentId },
+  // Оценки — только у дизайна (lib/profession)
+  const assessment = await prisma.assessment.findFirst({
+    where: { id: assessmentId, designer: DESIGN_ONLY },
     include: {
       scores: true,
       designer: { include: { build: true } },
@@ -170,8 +172,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
   if (isNaN(assessmentId)) {
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
-  const assessment = await prisma.assessment.findUnique({
-    where: { id: assessmentId },
+  const assessment = await prisma.assessment.findFirst({
+    where: { id: assessmentId, designer: DESIGN_ONLY },
     include: { designer: { select: { leadId: true, stardizId: true } } },
   });
 

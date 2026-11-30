@@ -29,6 +29,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { uiCommentPathFilter } from '@/lib/professionAccess';
 import {
   APP_VERSION,
   UI_COMMENT_REPLY_SELECT,
@@ -63,7 +64,7 @@ async function authorize() {
 }
 
 export async function GET(req: NextRequest) {
-  const { denied } = await authorize();
+  const { me, denied } = await authorize();
   if (denied) return denied;
 
   const params = req.nextUrl.searchParams;
@@ -93,7 +94,11 @@ export async function GET(req: NextRequest) {
     ...(scope === 'all' ? { take: ALL_SCOPE_LIMIT } : {}),
   });
   const page = 'page' in query ? query.page : null;
-  const list = page !== null ? rows.filter((r) => isUiCommentOnPage(r.path, page)) : rows;
+  // Вкладки профессий и поп-апы людей не из дизайна — только владельцу
+  // (lib/profession). Фильтр после выборки: таких тредов единицы, а «все
+  // страницы» ограничены ALL_SCOPE_LIMIT и без того
+  const visible = await uiCommentPathFilter(me);
+  const list = rows.filter((r) => (page === null || isUiCommentOnPage(r.path, page)) && visible(r.path));
   return NextResponse.json({ comments: list.map(toCommentDto) });
 }
 
@@ -114,7 +119,7 @@ export async function POST(req: NextRequest) {
       where: { id: parsed.data.parentId },
       select: { id: true, parentId: true, path: true },
     });
-    if (!parent) return bad('Тред не найден', 404);
+    if (!parent || !(await uiCommentPathFilter(me))(parent.path)) return bad('Тред не найден', 404);
     // Треды плоские, как в Figma: ответ на ответ — в тот же тред
     if (parent.parentId !== null) return bad('Ответить можно только на тред, не на ответ');
 
@@ -133,6 +138,9 @@ export async function POST(req: NextRequest) {
 
   const parsed = uiCommentCreateSchema.safeParse(body);
   if (!parsed.success) return bad(firstIssueMessage(parsed.error));
+  // Место, которого зритель не видит (вкладка профессии, чужой поп-ап), —
+  // не его: тред стал бы невидим и ему самому
+  if (!(await uiCommentPathFilter(me))(parsed.data.path)) return bad('Нет такого места', 404);
 
   const thread = await prisma.uiComment.create({
     data: {

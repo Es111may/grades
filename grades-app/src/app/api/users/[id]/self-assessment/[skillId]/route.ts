@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canEditSelfAssessment } from '@/lib/selfAssessmentPermissions';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const PutSchema = z.object({
   level: z.number().int().min(1),
@@ -31,7 +32,7 @@ async function resolveAccess(meIdRole: { id: number; role: string }, params: {
     return { error: NextResponse.json({ error: 'Invalid id' }, { status: 400 }) };
   }
   const owner = await prisma.user.findUnique({
-    where: { id: ownerId },
+    where: { id: ownerId, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true, leadId: true, stardizId: true },
   });
   if (!owner) {

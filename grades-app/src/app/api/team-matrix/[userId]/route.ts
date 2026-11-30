@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canManageUsers } from '@/lib/permissions';
 import { z } from 'zod';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const placementSchema = z.object({
   potentialLevel: z.enum(['low', 'mid', 'high']),
@@ -23,7 +24,7 @@ export async function PUT(req: NextRequest, { params }: { params: { userId: stri
   }
 
   const target = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     select: { id: true, role: true, active: true },
   });
   if (!target) {
@@ -69,6 +70,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: { userId: 
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
-  await prisma.teamMatrixCell.deleteMany({ where: { userId } });
+  // 9-Box — только дизайн (lib/profession)
+  await prisma.teamMatrixCell.deleteMany({ where: { userId, user: DESIGN_ONLY } });
   return NextResponse.json({ ok: true });
 }

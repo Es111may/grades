@@ -18,6 +18,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { getCurrentUser } from '@/lib/session';
 import DraftsReminderBanner from './DraftsReminderBanner';
 
@@ -57,7 +58,8 @@ export default async function DraftsReminder() {
   }> = [];
   try {
     drafts = await prisma.assessment.findMany({
-      where,
+      // Оценки — только у дизайна (lib/profession)
+      where: { AND: [where, { designer: { is: DESIGN_ONLY } }] },
       orderBy: { updatedAt: 'asc' }, // самый старый — первым
       select: {
         id: true,

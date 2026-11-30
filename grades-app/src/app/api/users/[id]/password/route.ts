@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { writeAudit, AUDIT_ACTIONS } from '@/lib/audit';
 import { canIssuePassword } from '@/lib/permissions';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 const PostSchema = z.object({
   /** Если задан — используем этот пароль. Иначе сгенерируем сами. */
@@ -58,7 +59,7 @@ export async function POST(
   }
 
   const user = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     select: {
       id: true,
       email: true,

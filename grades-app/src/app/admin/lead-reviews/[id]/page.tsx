@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { redirect, notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { requireRole } from '@/lib/session';
 import { avatarSrc } from '@/lib/avatar';
 import { canCreateChecklistFor } from '@/lib/checklistPermissions';
@@ -21,8 +22,9 @@ export default async function LeadReviewPage({
   const reviewId = parseInt(params.id, 10);
   if (isNaN(reviewId)) notFound();
 
-  const review = await prisma.leadReview.findUnique({
-    where: { id: reviewId },
+  // 360-опросы — только у дизайна (lib/profession)
+  const review = await prisma.leadReview.findFirst({
+    where: { id: reviewId, targetUser: DESIGN_ONLY },
     include: {
       targetUser: {
         select: {

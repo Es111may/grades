@@ -14,7 +14,7 @@
  */
 
 import type { UserRole } from './types';
-import { isGradingExempt } from './employment';
+import { isGradingExempt, isOtherProfession } from './employment';
 
 /** Может ли пользователь открыть админский раздел (матрица, пользователи, грейды, аудит)? */
 export function canViewAdmin(role: UserRole | undefined): boolean {
@@ -173,6 +173,8 @@ type AccessTarget = {
   role: string;
   leadId: number | null;
   stardizId: number | null;
+  /** Не из дизайна (lib/profession) — ни пароля, ни входа: в Грейды они не ходят. */
+  profession?: string | null;
 };
 
 /**
@@ -186,7 +188,7 @@ type AccessTarget = {
  * эскалация привилегий.
  */
 export function canIssuePassword(me: Me, target: AccessTarget): boolean {
-  if (!me) return false;
+  if (!me || isOtherProfession(target)) return false;
   if (me.role === 'admin') return target.role !== 'admin' || target.id === me.id;
   const mine = target.leadId === me.id || target.stardizId === me.id;
   if (me.role === 'lead') {
@@ -205,9 +207,11 @@ export function canIssuePassword(me: Me, target: AccessTarget): boolean {
  */
 export function canImpersonateUser(
   me: Me,
-  target: { id: number; role: string; active: boolean },
+  target: { id: number; role: string; active: boolean; profession?: string | null },
 ): boolean {
   if (!me || me.role !== 'admin') return false;
+  // Люди не из дизайна в Грейды не входят — и «под» ними тоже (lib/profession)
+  if (isOtherProfession(target)) return false;
   return target.active && target.id !== me.id && target.role !== 'admin';
 }
 
@@ -222,7 +226,7 @@ export function canImpersonateUser(
 export function canSwitchToUser(
   session: { impersonatorId: number | null },
   actor: { id: number; role: string; active: boolean } | null,
-  target: { id: number; role: string; active: boolean },
+  target: { id: number; role: string; active: boolean; profession?: string | null },
 ): boolean {
   if (!target.active) return false;
   if (session.impersonatorId !== null && session.impersonatorId === target.id) return true;

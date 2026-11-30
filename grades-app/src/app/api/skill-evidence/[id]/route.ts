@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { canEditSelfAssessment } from '@/lib/selfAssessmentPermissions';
 
 export async function DELETE(
@@ -24,8 +25,9 @@ export async function DELETE(
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
-  const evidence = await prisma.skillEvidence.findUnique({
-    where: { id: evidenceId },
+  // Подтверждения — только у дизайна (lib/profession)
+  const evidence = await prisma.skillEvidence.findFirst({
+    where: { id: evidenceId, designer: DESIGN_ONLY },
     select: {
       id: true,
       designer: {

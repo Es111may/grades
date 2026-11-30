@@ -27,6 +27,7 @@ const person = (id: number, leadId: number | null, over: Partial<Person> = {}): 
   id,
   email: `person${id}@example.test`,
   role: 'designer',
+  profession: 'design',
   active: true,
   leadId,
   employmentType: 'staff',

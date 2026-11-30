@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 export async function GET(
   _req: NextRequest,
@@ -28,8 +29,9 @@ export async function GET(
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
+  // Диагностика грейдов — только дизайн (lib/profession): остальных нет
   const user = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     include: {
       build: { select: { id: true, code: true, name: true } },
       lead: { select: { id: true, fullName: true } },

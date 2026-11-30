@@ -5,13 +5,16 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canViewCompensation } from '@/lib/compPermissions';
 import { auditVisibilityWhere } from '@/lib/auditVisibility';
+import { DESIGN_ONLY } from '@/lib/profession';
+import { hiddenPersonIds, loadProfessionViewer } from '@/lib/professionAccess';
 import AuditView from './AuditView';
 
 /**
  * /admin/audit — таблица событий аудит-лога.
  *
  * Доступ:
- *   - admin: видит все события
+ *   - admin: видит все события, кроме записей о людях не из дизайна —
+ *            их видит только владелец (lib/profession)
  *   - lead:  видит события, где он сам actor, ИЛИ target — его подопечный
  *            (target=user, leadId/stardizId === me.id); деньги (плановый
  *            пересмотр, премии) — только про тех, чьи деньги ему можно
@@ -34,8 +37,8 @@ export default async function AdminAuditPage() {
   let compViewableIds: number[] = [];
   if (me.role === 'lead') {
     const reportees = await prisma.user.findMany({
-      where: { OR: [{ leadId: me.id }, { stardizId: me.id }] },
-      select: { id: true, leadId: true },
+      where: { OR: [{ leadId: me.id }, { stardizId: me.id }], ...DESIGN_ONLY },
+      select: { id: true, leadId: true, profession: true },
     });
     leadScopeUserIds = reportees.map((u) => u.id);
     compViewableIds = reportees.filter((u) => canViewCompensation(viewer, u)).map((u) => u.id);
@@ -44,9 +47,13 @@ export default async function AdminAuditPage() {
   // Грузим actor'ов отдельным запросом — JSON для UI становится плоским.
   const PAGE_SIZE = 50;
 
+  // Люди не из дизайна — только владельцу (lib/profession): у остальных, у
+  // админов тоже, записей о них нет
+  const hidden = await hiddenPersonIds(await loadProfessionViewer(me));
+
   const where =
     me.role === 'admin'
-      ? {}
+      ? auditVisibilityWhere(viewer, [], hidden)
       : {
           AND: [
             {
@@ -57,7 +64,7 @@ export default async function AdminAuditPage() {
                   : []),
               ],
             },
-            auditVisibilityWhere(viewer, compViewableIds),
+            auditVisibilityWhere(viewer, compViewableIds, hidden),
           ],
         };
 
@@ -93,6 +100,7 @@ export default async function AdminAuditPage() {
         ? {
             role: { in: ['admin', 'lead', 'stardiz'] },
             OR: [{ active: true }, { auditEntries: { some: {} } }],
+            ...DESIGN_ONLY,
           }
         : { id: me.id },
     select: { id: true, fullName: true, role: true },

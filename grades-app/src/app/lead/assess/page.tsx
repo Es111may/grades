@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { getCurrentUser } from '@/lib/session';
 import { canGradeDesigner } from '@/lib/permissions';
 import { avatarSrc } from '@/lib/avatar';
@@ -31,8 +32,9 @@ export default async function AssessPage({
   const designerId = parseInt(searchParams.id ?? '', 10);
   if (isNaN(designerId)) redirect('/admin/users');
 
+  // Оценка — только у дизайна (lib/profession)
   const designer = await prisma.user.findUnique({
-    where: { id: designerId },
+    where: { id: designerId, ...DESIGN_ONLY },
     include: { build: true },
   });
 

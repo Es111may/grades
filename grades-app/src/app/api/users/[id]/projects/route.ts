@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canViewUserDetails } from '@/lib/permissions';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 /**
  * GET /api/users/[id]/projects — список проектов пользователя.
@@ -27,7 +28,7 @@ export async function GET(
   }
 
   const target = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...DESIGN_ONLY },
     select: { id: true, leadId: true, stardizId: true },
   });
   if (!target) {
@@ -97,7 +98,7 @@ export async function PUT(
     );
   }
 
-  const target = await prisma.user.findUnique({ where: { id: userId } });
+  const target = await prisma.user.findUnique({ where: { id: userId, ...DESIGN_ONLY } });
   if (!target) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }

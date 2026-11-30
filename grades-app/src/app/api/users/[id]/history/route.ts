@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { canViewUserDetails } from '@/lib/permissions';
 import type { LeadReviewAggregates } from '@/lib/leadSurvey';
+import { DESIGN_ONLY } from '@/lib/profession';
 
 /**
  * GET /api/users/[id]/history
@@ -30,7 +31,7 @@ export async function GET(
   }
 
   const target = await prisma.user.findUnique({
-    where: { id: targetId },
+    where: { id: targetId, ...DESIGN_ONLY },
     select: { id: true, role: true, leadId: true, stardizId: true },
   });
   if (!target) {

@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { DESIGN_ONLY } from '@/lib/profession';
 import { requireRole } from '@/lib/session';
 import { avatarSrc } from '@/lib/avatar';
 import Avatar from '@/components/Avatar';
@@ -39,7 +40,7 @@ export default async function LeadReviewsLandingPage({
   }
 
   const target = await prisma.user.findUnique({
-    where: { id: targetUserId },
+    where: { id: targetUserId, ...DESIGN_ONLY },
     select: { id: true, fullName: true, role: true, avatarUrl: true, active: true },
   });
   if (!target) redirect('/admin/users');
