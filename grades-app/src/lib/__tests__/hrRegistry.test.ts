@@ -192,6 +192,8 @@ describe('planRegistrySync', () => {
         email: 'gone@example.test',
         fullName: 'Ольга Ушедшая',
         role: 'lead',
+        profession: 'design',
+        specialty: null,
         department: 'Импрув',
         buildCode: 'navigator',
         hiredAt: '2021-02-01',
@@ -473,7 +475,8 @@ describe('контур дизайна — без Lite и дизайн-инжен
   it('справочники: дизайн — 9 и 20; сверка выбирает и 29, чтобы посчитать', () => {
     const asc = (xs: readonly number[]) => [...xs].sort((x, y) => x - y);
     expect(asc(HR_DESIGN_POSITION_IDS)).toEqual([9, 20]);
-    expect(asc(HR_REGISTRY_POSITION_IDS)).toEqual([9, 20, 29]);
+    // С 0.85.0 — и позиции аналитики (7) и исследований (10, 22)
+    expect(asc(HR_REGISTRY_POSITION_IDS)).toEqual([7, 9, 10, 20, 22, 29]);
   });
 
   it('isLiteDepartment и isDesignContour', () => {

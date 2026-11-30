@@ -134,16 +134,16 @@ describe('SQL набора', () => {
     }
   });
 
-  it('охват: позиции 9, 20, 29 или почта пользователя Грейдов — литералом с экранированием', () => {
+  it('охват: позиции сверки (дизайн, 29, аналитика, исследования) или почта пользователя Грейдов — литералом с экранированием', () => {
     const sql = hrDataSql('employees', PLAN.emails);
-    expect(sql).toContain('e.position_id IN (9, 20, 29)');
+    expect(sql).toContain('e.position_id IN (7, 9, 10, 20, 22, 29)');
     // Кортеж с «, » — в эту форму хаб переписывает литерал массива; сверка SQL строгая
     expect(sql).toContain(
       "lowerUTF8(trimBoth(e.email)) IN ('grades.only@example.test', 'o\\'neil@example.test', 'p1@example.test', 'p2@example.test')",
     );
     expect(sql).not.toContain('IN [');
     // Журнал — только этих учёток
-    expect(hrDataSql('salaryLog', PLAN.emails)).toContain('l.employee_id IN (SELECT e.id FROM hr_portal_current.employee_employee AS e WHERE e.position_id IN (9, 20, 29) OR');
+    expect(hrDataSql('salaryLog', PLAN.emails)).toContain('l.employee_id IN (SELECT e.id FROM hr_portal_current.employee_employee AS e WHERE e.position_id IN (7, 9, 10, 20, 22, 29) OR');
     expect(hrDataSql('salaryLog', PLAN.emails)).toContain('ORDER BY l.date_start, employeeId');
     expect(hrDataSql('salaryLog', PLAN.emails)).toContain("lowerUTF8(trimBoth(e.email)) IN ('grades.only@example.test', ");
     // Почт нет — только позиции

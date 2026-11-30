@@ -2,6 +2,9 @@
  * Сверка состава с HR-порталом (Phase 23.6a, правила владельца от 27.11.2026):
  * у каждого, кто в HR работает или работал на дизайнерской позиции, должна
  * быть карточка в Грейдах, а ушедшие из компании — не числиться активными.
+ * С 0.85.0 — так же аналитика и исследования (позиции — HR_PROFESSION_CONTOURS
+ * в lib/hrRegistry): профессия по позиции, роль 'designer', видит их только
+ * владелец (lib/profession). Профессию существующим не меняем.
  * Правила плана — в src/lib/hrRegistry.ts (там же история решений), здесь
  * только данные, отчёт и запись.
  *
@@ -258,6 +261,9 @@ const CONFLICT_LABEL: Record<Exclude<RegistryConflictKind, 'name_matches_user'>,
 
 const ROLE_LABEL: Record<string, string> = { designer: 'дизайнер', lead: 'лид' };
 
+/** Профессия в отчёте (lib/profession) — строчными, как роли. */
+const PROFESSION_LABEL: Record<string, string> = { design: 'дизайн', analytics: 'аналитика', research: 'исследования' };
+
 const MANUAL_LABEL: Record<RegistryManualReason, string> = {
   admin: 'ушёл по HR, но админ',
   returned: 'в HR дата увольнения, но учётка не в архиве (возможно, вернулся)',
@@ -268,7 +274,9 @@ function describe(p: RegistryPerson): string {
   const dates = `${p.hiredAt ?? '?'} → ${p.dismissedAt ?? (p.departed ? 'без даты' : 'работает')}`;
   return [
     `${p.fullName} <${p.email}>`,
-    ROLE_LABEL[p.role] ?? p.role,
+    p.profession === 'design'
+      ? ROLE_LABEL[p.role] ?? p.role
+      : `${PROFESSION_LABEL[p.profession] ?? p.profession}${p.specialty ? ` (${p.specialty})` : ''}`,
     p.department ?? 'без отдела',
     dates,
     p.employmentType === 'hourly' ? 'почасовщик' : null,
@@ -297,6 +305,9 @@ function printPeople(people: RegistryPerson[], verbose: boolean) {
 
 function printCreate(list: RegistryCreate[], verbose: boolean) {
   if (!list.length) return;
+  console.log(`    Профессии: ${breakdown(list, (c) => PROFESSION_LABEL[c.profession] ?? c.profession)}`);
+  const other = list.filter((c) => c.profession !== 'design');
+  if (other.length) console.log(`    Должности: ${breakdown(other, (c) => c.specialty ?? 'без должности')}`);
   console.log(`    Роли: ${breakdown(list, (c) => ROLE_LABEL[c.role] ?? c.role)}`);
   console.log(`    Отделы: ${breakdown(list, (c) => c.department ?? 'без отдела')}`);
   const hourly = list.filter((c) => c.employmentType === 'hourly').length;
@@ -381,11 +392,12 @@ export function printReport(
     `  Не деактивируем: нет в HR — ${s.notInHr}, в декрете — ${s.keptOnLeave}, почасовщики — ${s.keptHourly}`,
   );
 
-  console.log(`\n  Дозаполнить пустые даты: ${plan.update.length}`);
+  console.log(`\n  Дозаполнить пустые даты (и должность не из дизайна): ${plan.update.length}`);
   for (const u of plan.update) {
     const what = [
       u.set.hiredAt && `найм${v ? ` ${u.set.hiredAt}` : ''}`,
       u.set.dismissedAt && `увольнение${v ? ` ${u.set.dismissedAt}` : ''}`,
+      u.set.specialty && `должность ${u.set.specialty}`,
     ]
       .filter(Boolean)
       .join(', ');
@@ -444,8 +456,15 @@ export function planFingerprint(plan: RegistryPlan): string {
       c.hiredAt,
       c.dismissedAt,
       c.employmentType,
+      // Профессия и должность — только не дизайн: отпечатки дизайнерских планов прежние
+      ...(c.profession !== 'design' ? [c.profession, c.specialty] : []),
     ]),
-    update: plan.update.map((u) => [u.userId, u.set.hiredAt ?? null, u.set.dismissedAt ?? null]),
+    update: plan.update.map((u) => [
+      u.userId,
+      u.set.hiredAt ?? null,
+      u.set.dismissedAt ?? null,
+      ...(u.set.specialty ? [u.set.specialty] : []),
+    ]),
     deactivate: plan.deactivate.map((d) => [d.userId, d.dismissedAt]),
   };
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 10);
@@ -487,6 +506,9 @@ export async function applyPlan(
             email: c.email,
             fullName: c.fullName,
             role: c.role,
+            // Профессия и должность — по позиции HR (lib/hrRegistry); существующим не меняем
+            profession: c.profession,
+            specialty: c.specialty,
             buildId: c.buildCode ? buildIdByCode.get(c.buildCode) ?? null : null,
             department: c.department,
             hiredAt: toDate(c.hiredAt),
@@ -514,6 +536,7 @@ export async function applyPlan(
               details: {
                 after: {
                   role: c.role,
+                  ...(c.profession !== 'design' && { profession: c.profession, specialty: c.specialty }),
                   active: c.active,
                   employmentType: c.employmentType,
                   department: c.department,
@@ -546,7 +569,31 @@ export async function applyPlan(
           });
           if (r.count) after.dismissedAt = u.set.dismissedAt;
         }
-        if (!after.hiredAt && !after.dismissedAt) continue;
+        // Должность — только пустую и только не из дизайна: правку из
+        // интерфейса и дизайнеров не трогаем
+        let specialty: string | null = null;
+        if (u.set.specialty) {
+          const r = await tx.user.updateMany({
+            where: { id: u.userId, specialty: null, profession: { not: 'design' } },
+            data: { specialty: u.set.specialty },
+          });
+          if (r.count) {
+            specialty = u.set.specialty;
+            await tx.auditLog.create({
+              data: {
+                actorId,
+                action: AUDIT_ACTIONS.USER_SPECIALTY_FROM_HR,
+                targetType: 'user',
+                targetId: u.userId,
+                details: { before: { specialty: null }, after: { specialty }, reason: 'Из HR-портала', hrId: u.hrId },
+              },
+            });
+          }
+        }
+        if (!after.hiredAt && !after.dismissedAt) {
+          if (specialty) updated++;
+          continue;
+        }
         updated++;
         await tx.auditLog.create({
           data: {
@@ -636,6 +683,8 @@ async function main() {
         fullName: true,
         active: true,
         role: true,
+        profession: true,
+        specialty: true,
         employmentType: true,
         hiredAt: true,
         dismissedAt: true,
@@ -699,7 +748,7 @@ async function main() {
   const buildIdByCode = new Map(builds.map((b) => [b.code, b.id]));
   const r = await applyPlan(plan, actorId, buildIdByCode);
   console.log(
-    `\nЗаписано: карточек ${r.created}, дозаполнено дат ${r.updated}, деактивировано ${r.deactivated}` +
+    `\nЗаписано: карточек ${r.created}, дозаполнено (даты, должность) ${r.updated}, деактивировано ${r.deactivated}` +
       (r.unchanged ? ` (не тронуто — поправили после отчёта: ${r.unchanged})` : '') +
       '. Повторный запуск без --apply должен показать пустой план.\n',
   );

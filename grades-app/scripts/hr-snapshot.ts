@@ -38,7 +38,14 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { dirname, join, resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import { prisma } from '../src/lib/db';
-import { HR_REGISTRY_POSITION_IDS, HR_DESIGN_POSITION_IDS, normalizeEmail, normalizeHrDate } from '../src/lib/hrRegistry';
+import {
+  HR_DESIGN_ENGINEER_POSITION,
+  HR_DESIGN_POSITION_IDS,
+  HR_PROFESSION_CONTOURS,
+  HR_REGISTRY_POSITION_IDS,
+  normalizeEmail,
+  normalizeHrDate,
+} from '../src/lib/hrRegistry';
 import { HR_DATASET_KEYS } from '../src/lib/hrDatasetQueries';
 import {
   CHECKSUM_PLAN_FILE,
@@ -144,16 +151,23 @@ export function importReport(r: SnapshotImport, takenAt: Date, today: string): s
     lines.push(`    ${key.padEnd(16)} ${String(r.checksums[key].n).padStart(5)} · ${r.pages[key]} · сошлись`);
   }
   const emps = r.tables.employees;
-  const design = HR_DESIGN_POSITION_IDS.map(String);
-  const registry = HR_REGISTRY_POSITION_IDS.map(String);
+  const ids = (xs: readonly number[]) => xs.map(String);
+  const registry = ids(HR_REGISTRY_POSITION_IDS);
   const pos = (e: (typeof emps)[number]) => e.positionId.trim();
+  const count = (xs: readonly number[]) => emps.filter((e) => ids(xs).includes(pos(e))).length;
+  const label = (xs: readonly number[]) => (xs.length ? xs.join(', ') : 'позиций нет');
   const working = emps.filter((e) => {
     const d = normalizeHrDate(e.dismissedAt);
     return !flagSet(e.isArchive) && !(d && d <= today);
   }).length;
+  const positionsOf = (c: { positions: Readonly<Record<number, string>> }) => Object.keys(c.positions).map(Number);
+  const analytics = { positions: positionsOf(HR_PROFESSION_CONTOURS.analytics) };
+  const research = { positions: positionsOf(HR_PROFESSION_CONTOURS.research) };
   lines.push(
-    `  Учётки: дизайн (9, 20) ${emps.filter((e) => design.includes(pos(e))).length}, ` +
-      `дизайн-инженеры (29) ${emps.filter((e) => registry.includes(pos(e)) && !design.includes(pos(e))).length}, ` +
+    `  Учётки: дизайн (${label(HR_DESIGN_POSITION_IDS)}) ${count(HR_DESIGN_POSITION_IDS)}, ` +
+      `дизайн-инженеры (${HR_DESIGN_ENGINEER_POSITION}) ${count([HR_DESIGN_ENGINEER_POSITION])}, ` +
+      `аналитика (${label(analytics.positions)}) ${count(analytics.positions)}, ` +
+      `исследования (${label(research.positions)}) ${count(research.positions)}, ` +
       `прочие позиции (по почтам Грейдов) ${emps.filter((e) => !registry.includes(pos(e))).length}`,
   );
   lines.push(`  Работают ${working}, ушли (архив или уволены) ${emps.length - working}`);

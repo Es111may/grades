@@ -67,9 +67,21 @@
 //     тоже «Проверьте вручную»;
 //   • граница ушедших и «ушли без даты увольнения» — как были: это учётки в
 //     архиве. Ставки, «Экономика» и pickEmployee это решение не меняет.
+// Решения владельца, 30.11.2026 (0.85.0): аналитика и исследования
+// (lib/profession). Позиции этих профессий — HR_PROFESSION_CONTOURS, одно
+// место на сверку, охват слепка (lib/hrDatasetQueries) и «Экономику».
+//   • Сверка заводит их так же, как дизайнеров: работающих — активными без
+//     пароля, ушедших с REGISTRY_DEPARTED_SINCE — неактивными; дубли, архив,
+//     декрет — прежние правила. Профессия — по позиции, роль — 'designer'
+//     (внутренняя, лидских прав нет), отдел — через команду HR, как у
+//     дизайнеров; билда нет (билды — про грейды дизайна).
+//   • Существующим людям профессию не перезаписываем, как и прочие поля.
+//   • Отдел Lite — по правилу контура (excludeLite): по умолчанию вне
+//     контура, как у дизайна.
 // Выборка набора, отчёт и запись в БД — scripts/sync-hr-registry.ts.
 
 import type { BuildCode } from './types';
+import type { OtherProfession, Profession } from './profession';
 
 // ── Справочники ─────────────────────────────────────────────────────────
 
@@ -101,12 +113,85 @@ export const HR_DESIGN_POSITION_IDS: readonly number[] = Object.keys(HR_DESIGN_P
  */
 export const HR_DESIGN_ENGINEER_POSITION = 29;
 
-/** id позиций для WHERE в выборке сверки: дизайн и дизайн-инженеры. */
-export const HR_REGISTRY_POSITION_IDS: readonly number[] = [...HR_DESIGN_POSITION_IDS, HR_DESIGN_ENGINEER_POSITION];
+/** Контур профессии не из дизайна в HR: позиции с должностями и правило отдела Lite. */
+export type HrProfessionContour = {
+  /**
+   * Позиции HR (`employee_position.id`) → должность: метка в карточке
+   * (User.specialty), её показывают «Команда» и поп-ап.
+   */
+  positions: Readonly<Record<number, string>>;
+  /** Отдел Lite вне контура (как у дизайна). false — Lite заводим. */
+  excludeLite: boolean;
+};
+
+export type HrProfessionContours = Readonly<Record<OtherProfession, HrProfessionContour>>;
+
+/**
+ * Позиции HR → профессии не из дизайна (решения владельца 30.11.2026).
+ * Одна строка — одна профессия: новая позиция — пара «номер: должность» в
+ * positions, правило Lite — excludeLite. Номера сверены через ida.hub. Lite
+ * у этих профессий не исключаем (там есть бывшие аналитики) — у дизайна
+ * правило прежнее: Lite вне контура.
+ */
+export const HR_PROFESSION_CONTOURS: HrProfessionContours = {
+  // 7 «Business analyst» — бизнес- и системные аналитики (у СА позиции нет)
+  analytics: { positions: { 7: 'Бизнес-аналитик' }, excludeLite: false },
+  // 10 «CX&UX-Research», 22 «Web analytics» — обе в исследованиях
+  research: { positions: { 10: 'Исследователь', 22: 'Веб-аналитик' }, excludeLite: false },
+};
+
+/** id позиций всех профессий не из дизайна. */
+export function professionPositionIds(contours: HrProfessionContours = HR_PROFESSION_CONTOURS): number[] {
+  return Object.values(contours).flatMap((c) => Object.keys(c.positions).map(Number));
+}
+
+/** Должность по позиции HR (метка карточки); позиция не из контуров — null. */
+export function specialtyForPosition(
+  positionId: unknown,
+  contours: HrProfessionContours = HR_PROFESSION_CONTOURS,
+): string | null {
+  const id = Number(positionId);
+  if (!Number.isInteger(id)) return null;
+  for (const c of Object.values(contours)) {
+    if (Object.prototype.hasOwnProperty.call(c.positions, id)) return c.positions[id];
+  }
+  return null;
+}
+
+/**
+ * id позиций сверки: дизайн, дизайн-инженеры (только для подсчёта) и
+ * профессии не из дизайна. Тот же список — охват слепка HR.
+ */
+export function registryPositionIds(contours: HrProfessionContours = HR_PROFESSION_CONTOURS): number[] {
+  // По возрастанию: SQL охвата не зависит от порядка строк в контурах
+  return Array.from(
+    new Set([...HR_DESIGN_POSITION_IDS, HR_DESIGN_ENGINEER_POSITION, ...professionPositionIds(contours)]),
+  ).sort((a, b) => a - b);
+}
+
+/** id позиций для WHERE в выборке сверки и охвата набора HR. */
+export const HR_REGISTRY_POSITION_IDS: readonly number[] = registryPositionIds();
 
 export function roleForPosition(positionId: unknown): RegistryRole | null {
   const id = Number(positionId);
   return Number.isInteger(id) ? HR_DESIGN_POSITIONS[id] ?? null : null;
+}
+
+/**
+ * Профессия по позиции HR: дизайн (9, 20), профессия из контуров или null —
+ * позиция ни к одной профессии не относится (в том числе 29).
+ */
+export function professionForPosition(
+  positionId: unknown,
+  contours: HrProfessionContours = HR_PROFESSION_CONTOURS,
+): Profession | null {
+  if (roleForPosition(positionId) !== null) return 'design';
+  const id = Number(positionId);
+  if (!Number.isInteger(id)) return null;
+  for (const [profession, c] of Object.entries(contours) as Array<[OtherProfession, HrProfessionContour]>) {
+    if (Object.prototype.hasOwnProperty.call(c.positions, id)) return profession;
+  }
+  return null;
 }
 
 /** Отдел HR Lite — дизайн-инженеры, не дизайнеры (Pavel, 01.10.2026). */
@@ -120,6 +205,20 @@ export function isLiteDepartment(name: unknown): boolean {
  */
 export function isDesignContour(p: { positionId: unknown; department?: unknown }): boolean {
   return roleForPosition(p.positionId) !== null && !isLiteDepartment(p.department);
+}
+
+/**
+ * Контур профессии: дизайн — isDesignContour; профессия не из дизайна —
+ * её позиция и правило Lite из контуров. Для сверки и справки «Экономики».
+ */
+export function isProfessionContour(
+  p: { positionId: unknown; department?: unknown },
+  profession: Profession,
+  contours: HrProfessionContours = HR_PROFESSION_CONTOURS,
+): boolean {
+  if (profession === 'design') return isDesignContour(p);
+  if (professionForPosition(p.positionId, contours) !== profession) return false;
+  return !(contours[profession].excludeLite && isLiteDepartment(p.department));
 }
 
 /**
@@ -284,6 +383,9 @@ export type GradesUser = {
   fullName: string;
   active: boolean;
   role?: string;
+  /** Профессия и должность — чтобы дозаполнить пустую должность не из дизайна. */
+  profession?: string;
+  specialty?: string | null;
   employmentType?: string | null;
   hiredAt: string | null;
   dismissedAt: string | null;
@@ -295,6 +397,10 @@ export type RegistryPerson = {
   email: string;
   fullName: string;
   role: RegistryRole;
+  /** Профессия по позиции HR (lib/profession). */
+  profession: Profession;
+  /** Должность по позиции HR — только у профессий не из дизайна. */
+  specialty: string | null;
   department: string | null;
   buildCode: BuildCode | null;
   hiredAt: string | null;
@@ -309,11 +415,11 @@ export type RegistryPerson = {
 /** Новая карточка: работающие — активными («Заведём»), ушедшие — неактивными. */
 export type RegistryCreate = RegistryPerson & { active: boolean };
 
-/** Дозаполнение пустых дат у существующего человека. */
+/** Дозаполнение пустых дат (и пустой должности не из дизайна) у существующего человека. */
 export type RegistryUpdate = {
   userId: number;
   hrId: string;
-  set: { hiredAt?: string; dismissedAt?: string };
+  set: { hiredAt?: string; dismissedAt?: string; specialty?: string };
   /** Пара найдена по имени («Похоже, уже есть», однозначно), а не по email. */
   byName?: true;
 };
@@ -397,7 +503,7 @@ export type RegistryPlan = {
   stats: {
     /** Строк HR на входе. */
     hrRows: number;
-    /** Из них не на позициях дизайна и дизайн-инженеров — в реестр не идут (только сверка ушедших). */
+    /** Из них не на позициях сверки (дизайн, дизайн-инженеры, профессии) — в реестр не идут (только сверка ушедших). */
     ignoredPositions: number;
     /** Людей после склейки дублей по email (вместе с Lite и дизайн-инженерами). */
     people: number;
@@ -427,6 +533,8 @@ export type RegistryOptions = {
   skipHrIds?: readonly string[];
   /** Люди Грейдов, которых не трогаем: ни дат, ни деактивации. */
   skipUserIds?: readonly number[];
+  /** Позиции профессий не из дизайна; по умолчанию — HR_PROFESSION_CONTOURS (тесты подставляют свои). */
+  professionContours?: HrProfessionContours;
 };
 
 // ── Склейка дублей ──────────────────────────────────────────────────────
@@ -496,6 +604,8 @@ export function planRegistrySync({
 }): RegistryPlan {
   const today = day(options.today);
   const since = day(options.departedSince ?? REGISTRY_DEPARTED_SINCE);
+  const contours = options.professionContours ?? HR_PROFESSION_CONTOURS;
+  const registryPositions = registryPositionIds(contours);
   const plan: RegistryPlan = {
     create: [],
     update: [],
@@ -535,10 +645,11 @@ export function planRegistrySync({
     if (em) hrByEmail.set(em, [...(hrByEmail.get(em) ?? []), row]);
   }
 
-  // 1. Позиции дизайна и дизайн-инженеров; без email сопоставить не с чем
+  // 1. Позиции дизайна, дизайн-инженеров и профессий не из дизайна; без
+  // email сопоставить не с чем
   const groups = new Map<string, HrPerson[]>();
   for (const row of hr) {
-    if (!HR_REGISTRY_POSITION_IDS.includes(Number(row.positionId))) {
+    if (!registryPositions.includes(Number(row.positionId))) {
       plan.stats.ignoredPositions++;
       continue;
     }
@@ -563,16 +674,19 @@ export function planRegistrySync({
   for (const [email, rows] of groups) {
     const r = pickHrRecord(rows)!;
     plan.stats.mergedDuplicates += rows.length - 1;
-    if (isLiteDepartment(r.department)) {
+    // null — позиция 29: прочие отсеяны в шаге 1
+    const profession = professionForPosition(r.positionId, contours);
+    const liteExcluded = profession === null || profession === 'design' || contours[profession].excludeLite;
+    if (isLiteDepartment(r.department) && liteExcluded) {
       plan.stats.skippedLite++;
       continue;
     }
-    const role = roleForPosition(r.positionId);
-    if (!role) {
-      // Сюда доходит только позиция 29: прочие отсеяны в шаге 1
+    if (!profession) {
       plan.stats.skippedEngineer++;
       continue;
     }
+    // Не из дизайна — внутренняя роль 'designer' без лидских прав
+    const role: RegistryRole = profession === 'design' ? roleForPosition(r.positionId)! : 'designer';
     const fullName = hrFullName(r);
     if (!fullName) {
       conflict({ kind: 'no_name', hrId: r.id, email });
@@ -595,8 +709,11 @@ export function planRegistrySync({
       email,
       fullName,
       role,
+      profession,
+      specialty: profession === 'design' ? null : specialtyForPosition(r.positionId, contours),
       department,
-      buildCode,
+      // Билды — про грейды дизайна: у других профессий билда нет
+      buildCode: profession === 'design' ? buildCode : null,
       hiredAt,
       dismissedAt,
       employmentType: flag(r.isHourly) ? 'hourly' : 'staff',
@@ -647,7 +764,18 @@ export function planRegistrySync({
       if (!hire || p.dismissedAt >= hire) set.dismissedAt = p.dismissedAt;
       else conflict({ kind: 'dismissal_before_hire', hrId: p.hrId, email: p.email, userId: u.id });
     }
-    if (set.hiredAt || set.dismissedAt) {
+    // Должность — только пустую и только у человека не из дизайна той же
+    // профессии, что по HR (решение владельца 30.11.2026): как пустые даты
+    if (
+      u.profession &&
+      u.profession !== 'design' &&
+      !u.specialty &&
+      p.profession === u.profession &&
+      p.specialty
+    ) {
+      set.specialty = p.specialty;
+    }
+    if (set.hiredAt || set.dismissedAt || set.specialty) {
       if (skipHr.has(hrKey(p.hrId)) || skipUser.has(u.id)) {
         if (skipHr.has(hrKey(p.hrId))) skippedHr.add(p.hrId);
         else skippedUser.add(u.id);

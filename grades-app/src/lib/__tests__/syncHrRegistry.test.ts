@@ -189,6 +189,8 @@ describe('applyPlan — запись плана', () => {
         active: false,
         employmentType: 'staff',
         passwordHash: null,
+        profession: 'design',
+        specialty: null,
       },
       {
         email: 'new@example.test',
@@ -201,6 +203,8 @@ describe('applyPlan — запись плана', () => {
         active: true,
         employmentType: 'staff',
         passwordHash: null,
+        profession: 'design',
+        specialty: null,
       },
       {
         email: 'past@example.test',
@@ -213,6 +217,8 @@ describe('applyPlan — запись плана', () => {
         active: false,
         employmentType: 'hourly',
         passwordHash: null,
+        profession: 'design',
+        specialty: null,
       },
     ]);
   });
@@ -464,5 +470,98 @@ describe('parseArgs — флаги', () => {
     expect(() => parseArgs(['--skip-hr-id='])).toThrow('без id');
     expect(() => parseArgs(['--skip-user-id=x'])).toThrow('не число: x');
     expect(() => parseArgs(['--skip'])).toThrow('Неизвестные аргументы');
+  });
+});
+
+describe('applyPlan — аналитика и исследования (0.85.0)', () => {
+  // Позиции — выдуманные: правила записи не зависят от справочника
+  const contours = {
+    analytics: { positions: { 101: 'Аналитик А' }, excludeLite: false },
+    research: { positions: { 102: 'Исследователь И' }, excludeLite: false },
+  };
+  const row = (over: Partial<HrPerson> & { id: string; email: string }): HrPerson => ({
+    firstNameRu: 'Тест',
+    lastNameRu: `Тестов-${over.id}`,
+    positionId: 101,
+    department: 'Improve',
+    hiredAt: '2024-03-01',
+    dismissedAt: '1970-01-01',
+    isArchive: 0,
+    isHourly: 0,
+    ...over,
+  });
+  const p = planRegistrySync({
+    hr: [
+      row({ id: 'a1', email: 'analyst@example.test' }),
+      row({ id: 'r1', email: 'researcher@example.test', positionId: 102, department: 'create' }),
+      row({ id: 'a2', email: 'known@example.test' }),
+    ],
+    users: [
+      {
+        id: 70,
+        email: 'known@example.test',
+        fullName: 'Известный Аналитик',
+        active: true,
+        role: 'designer',
+        profession: 'analytics',
+        specialty: null,
+        employmentType: 'staff',
+        hiredAt: '2024-03-01T00:00:00.000Z',
+        dismissedAt: null,
+      },
+    ],
+    excluded: [],
+    options: { today: '2026-11-30', professionContours: contours },
+  });
+
+  it('новые — с профессией и должностью по позиции, роль designer, без билда и пароля', async () => {
+    const { db, calls } = fakeDb();
+    await applyPlan(p, 1, new Map([['navigator', 11], ['visioner', 12]]), db, TODAY);
+    const [create] = calls['user.createMany'] as Array<{ data: Array<Record<string, unknown>> }>;
+    expect(create.data).toEqual([
+      expect.objectContaining({
+        email: 'analyst@example.test',
+        role: 'designer',
+        profession: 'analytics',
+        specialty: 'Аналитик А',
+        department: 'Импрув',
+        buildId: null,
+        passwordHash: null,
+        active: true,
+      }),
+      expect.objectContaining({
+        email: 'researcher@example.test',
+        profession: 'research',
+        specialty: 'Исследователь И',
+        department: 'Криэйт',
+        buildId: null,
+      }),
+    ]);
+    // В «Действия» — профессия и должность (запись видит только владелец)
+    const [audit] = calls['auditLog.createMany'] as Array<{ data: Array<{ details: { after: Record<string, unknown> } }> }>;
+    expect(audit.data[0].details.after).toMatchObject({ profession: 'analytics', specialty: 'Аналитик А' });
+  });
+
+  it('пустую должность существующего дозаполняет только пустую и только не дизайну', async () => {
+    const { db, calls } = fakeDb();
+    const r = await applyPlan(p, 1, new Map(), db, TODAY);
+    expect(r.updated).toBe(1);
+    const updates = calls['user.updateMany'] as Array<{ where: Record<string, unknown>; data: Record<string, unknown> }>;
+    expect(updates).toContainEqual({
+      where: { id: 70, specialty: null, profession: { not: 'design' } },
+      data: { specialty: 'Аналитик А' },
+    });
+    const audits = calls['auditLog.create'] as Array<{ data: { action: string; targetId: number } }>;
+    expect(audits).toContainEqual({
+      data: expect.objectContaining({ action: 'user_specialty_from_hr', targetId: 70 }),
+    });
+  });
+
+  it('отпечаток различает профессию и должность, а у дизайна прежний', () => {
+    const changed = { ...p, create: p.create.map((c) => ({ ...c, specialty: 'Другая' })) };
+    expect(planFingerprint(changed)).not.toBe(planFingerprint(p));
+    // Дизайнерский план из старых тестов — без новых полей в отпечатке
+    const designOnly = { ...plan, create: plan.create.map((c) => ({ ...c, specialty: 'Не влияет' })) };
+    expect(planFingerprint(designOnly)).toBe(planFingerprint(plan));
   });
 });
