@@ -210,7 +210,7 @@ export default function FilterDropdown<T extends string>(props: SingleProps<T> |
         title={multi ? fullText : undefined}
         className={`inline-flex items-center gap-1.5 bg-ink/5 border border-ink/5 rounded-pill
                    px-4 h-10 text-[13px] font-normal leading-none text-stone
-                   hover:text-ink hover:bg-ink/10 transition-colors${multi ? ' max-w-[240px]' : ''}`}
+                   hover:text-ink hover:bg-ink/10 transition-colors${multi ? ' max-w-[220px]' : ''}`}
       >
         {/* Одним текстовым узлом: «{label}:» дало бы два узла, и пара «а:»
             набиралась бы без кернинга — подпись на 1/64 px шире */}
