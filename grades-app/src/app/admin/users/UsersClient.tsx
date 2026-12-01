@@ -4,7 +4,7 @@ import { useState, useMemo, useRef, useEffect, createContext, useContext } from 
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import SearchInput from '@/components/SearchInput';
-import FilterDropdown, { type FilterOption } from '@/components/FilterDropdown';
+import FilterDropdown, { filterSection, type FilterOption } from '@/components/FilterDropdown';
 import Segmented, { type SegmentedOption } from '@/components/Segmented';
 import LeaderboardView from './LeaderboardView';
 import TitleAurora from '@/components/TitleAurora';
@@ -485,9 +485,18 @@ export default function UsersClient({
     () => (otherProf && profRows ? filterProfessionRows(profRows[otherProf], presence, search) : []),
     [otherProf, profRows, presence, search],
   );
-  const professionOptions = useMemo<SegmentedOption<Profession>[]>(
-    () => [DESIGN, ...OTHER_PROFESSIONS].map((p) => ({ value: p, label: PROFESSION_LABELS[p] })),
-    [],
+  // Пилюля профессии: счётчик — работающие сейчас, как «Все» у команды.
+  // Дизайн — те же люди, что в «Команда: Все»
+  const professionOptions = useMemo<FilterOption<Profession>[]>(
+    () => [
+      { value: DESIGN, label: PROFESSION_LABELS[DESIGN], count: allActiveCount },
+      ...OTHER_PROFESSIONS.map((p) => ({
+        value: p,
+        label: PROFESSION_LABELS[p],
+        count: profRows?.[p].filter((u) => u.active).length,
+      })),
+    ],
+    [allActiveCount, profRows],
   );
 
   function openNew() {
@@ -701,44 +710,56 @@ export default function UsersClient({
         </h1>
       </div>
 
-      {/* Профессии — только владельцу (lib/profession): своим рядом над
-          контролами, это уровень выше фильтров. «Дизайн» — всё как было */}
-      {professionTeams && (
-        <div
-          data-comment-anchor="team-professions"
-          className="flex items-center mb-3 animate-fade-up"
-          style={{ animationDelay: '50ms' }}
-        >
-          <Segmented
-            kind="tabs"
-            label="Профессия"
-            value={profession}
-            onChange={changeProfession}
-            options={professionOptions}
-          />
-        </div>
-      )}
-
-      {/* Один ряд контролов: скоуп · роль (дропдаун) · вью · поиск · добавить.
-          У профессий не из дизайна — только «Текущие · Все» и поиск */}
+      {/* Один ряд контролов (0.86.0): профессия · команда и роль (одна
+          пилюля, две колонки) · текущие/все · вид · поиск · добавить.
+          Профессия — только владельцу (lib/profession), первой: это уровень
+          выше фильтров. У профессий не из дизайна — только «Текущие · Все» и
+          поиск. Без селектора команд (стардиз) — как раньше, «Роль» одна */}
       <div
         data-comment-anchor="team-controls"
         className="flex items-center gap-1.5 mb-5 flex-wrap animate-fade-up"
         style={{ animationDelay: '70ms' }}
       >
-        {showScopeSwitcher && !otherProf && (
-          <FilterDropdown
-            label="Команда"
-            value={scopeFilter}
-            options={scopeOptions}
-            onChange={setScopeFilter}
-            minWidth={220}
-          />
+        {professionTeams && (
+          // Якорь прежнего ряда профессий — комментарии к нему не теряются
+          <div data-comment-anchor="team-professions">
+            <FilterDropdown
+              label="Профессия"
+              hideLabel
+              value={profession}
+              options={professionOptions}
+              onChange={changeProfession}
+            />
+          </div>
         )}
 
-        {!otherProf && (
-          <FilterDropdown label="Роль" value={roleFilter} options={roleOptions} onChange={setRoleFilter} />
-        )}
+        {!otherProf &&
+          (showScopeSwitcher ? (
+            <FilterDropdown
+              label="Команда"
+              sections={[
+                filterSection({
+                  key: 'scope',
+                  label: 'Команда',
+                  value: scopeFilter,
+                  options: scopeOptions,
+                  onChange: setScopeFilter,
+                  minWidth: 220,
+                }),
+                // Счётчики ролей — уже внутри выбранной команды (counts):
+                // на пилюле число людей под оба фильтра
+                filterSection({
+                  key: 'role',
+                  label: 'Роль',
+                  value: roleFilter,
+                  options: roleOptions,
+                  onChange: setRoleFilter,
+                }),
+              ]}
+            />
+          ) : (
+            <FilterDropdown label="Роль" value={roleFilter} options={roleOptions} onChange={setRoleFilter} />
+          ))}
 
         {/* Текущие · Все — рядом с фильтрами состава, до переключателя вида */}
         <Segmented
