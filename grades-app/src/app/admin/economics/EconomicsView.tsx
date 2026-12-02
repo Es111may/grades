@@ -228,7 +228,7 @@ export default function EconomicsView({
           </h1>
         </div>
 
-        {/* Ряд контролов, как на «Команде»: фильтр слева, суммы и настройки справа */}
+        {/* Ряд контролов, как на «Команде»: фильтр слева; дата слепка HR, суммы и настройки справа */}
         <div
           data-comment-anchor="economics-controls"
           className="flex items-center gap-1.5 mb-5 flex-wrap animate-fade-up"
@@ -254,6 +254,17 @@ export default function EconomicsView({
             </button>
           )}
           <div className="ml-auto flex items-center gap-1.5">
+            {/* Дата слепка HR — тихой подписью перед суммами; при отказе HR — отдельная строка ниже */}
+            {!stale && hrDateLabel && dataset && (
+              <Tooltip
+                align="right"
+                maxWidth={260}
+                className="mr-2"
+                text="Выгрузка из HR-портала на эту дату. Обновляется вручную"
+              >
+                <span className="text-[13px] text-stone whitespace-nowrap tabular-nums">{hrDateLabel}</span>
+              </Tooltip>
+            )}
             <Segmented
               label="Суммы"
               press
@@ -297,12 +308,6 @@ export default function EconomicsView({
           <div className="flex items-center gap-2 mb-4 text-xs text-stone animate-fade-in" role="status">
             <InfoIcon className="w-3.5 h-3.5 text-sunset shrink-0" />
             HR-портал сейчас не отвечает — показываем данные от {asOfLabel}
-          </div>
-        )}
-        {!stale && hrDateLabel && dataset && (
-          <div className="flex items-center gap-2 mb-4 text-xs text-stone animate-fade-in" role="status">
-            <InfoIcon className="w-3.5 h-3.5 shrink-0" />
-            {hrDateLabel}
           </div>
         )}
 
