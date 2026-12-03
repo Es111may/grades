@@ -909,6 +909,49 @@ describe('признак «ушёл» — архив, а не дата (27.11.20
     ]);
   });
 
+  it('вернувшийся с перерывом, отмеченным в Грейдах (0.87.0), — справка «Вернулись — перерыв отмечен», не «Проверьте вручную»', () => {
+    const hr = [hrRow({ id: 'back', email: 'back@example.test', hiredAt: '2022-01-10', dismissedAt: '2025-03-01', isArchive: 0 })];
+    const p = plan(hr, [
+      user({
+        id: 50,
+        email: 'back@example.test',
+        fullName: 'Вернулся Тестов',
+        hiredAt: '2022-01-10T00:00:00.000Z',
+        lastReturnedAt: '2025-06-02',
+      }),
+    ]);
+    expect(p.manualCheck).toEqual([]);
+    expect(p.deactivate).toEqual([]);
+    expect(p.returnedWithBreak).toEqual([
+      {
+        userId: 50,
+        hrId: 'back',
+        email: 'back@example.test',
+        fullName: 'Вернулся Тестов',
+        hrDismissedAt: '2025-03-01',
+        returnedAt: '2025-06-02',
+      },
+    ]);
+  });
+
+  it('возвращение в Грейдах не позже даты увольнения в HR — это другой перерыв: «Проверьте вручную», как было', () => {
+    const hr = [hrRow({ id: 'back', email: 'back@example.test', hiredAt: '2022-01-10', dismissedAt: '2025-03-01', isArchive: 0 })];
+    for (const lastReturnedAt of ['2024-05-01', '2025-03-01', null]) {
+      const p = plan(hr, [user({ id: 50, email: 'back@example.test', lastReturnedAt })]);
+      expect(p.returnedWithBreak).toEqual([]);
+      expect(p.manualCheck.map((m) => [m.userId, m.reason])).toEqual([[50, 'returned']]);
+    }
+  });
+
+  it('все учётки в архиве — деактивируем, даже если перерыв отмечен: ушёл снова', () => {
+    const p = plan(
+      [hrRow({ id: 'gone', email: 'gone@example.test', dismissedAt: '2026-08-01', isArchive: 1 })],
+      [user({ id: 53, email: 'gone@example.test', lastReturnedAt: '2025-06-02' })],
+    );
+    expect(p.deactivate.map((d) => [d.userId, d.dismissedAt])).toEqual([[53, '2026-08-01']]);
+    expect(p.returnedWithBreak).toEqual([]);
+  });
+
   it('архивный с датой — деактивируем, как раньше', () => {
     const p = plan(
       [hrRow({ id: 'gone', email: 'gone@example.test', dismissedAt: '2025-03-01', isArchive: 1 })],

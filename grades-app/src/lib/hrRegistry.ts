@@ -78,6 +78,12 @@
 //   • Существующим людям профессию не перезаписываем, как и прочие поля.
 //   • Отдел Lite — по правилу контура (excludeLite): по умолчанию вне
 //     контура, как у дизайна.
+// 0.87.0 — перерывы в работе (lib/employmentBreaks). Вернувшемуся админ
+// отмечает перерыв в карточке; HR при этом оставляет старую дату увольнения
+// на учётке не в архиве. Если в Грейдах есть возвращение позже этой даты
+// (lastReturnedAt), человек не «Проверьте вручную», а справка «Вернулись —
+// перерыв отмечен» (returnedWithBreak): ничего не делаем, в отпечаток плана
+// не входит. Остальные группы и отпечаток — как были.
 // Выборка набора, отчёт и запись в БД — scripts/sync-hr-registry.ts.
 
 import type { BuildCode } from './types';
@@ -389,6 +395,8 @@ export type GradesUser = {
   employmentType?: string | null;
   hiredAt: string | null;
   dismissedAt: string | null;
+  /** Последнее возвращение после перерыва в работе (lib/employmentBreaks), YYYY-MM-DD или ISO. */
+  lastReturnedAt?: string | null;
 };
 
 /** Человек из HR после склейки дублей и нормализации. */
@@ -441,6 +449,22 @@ export type RegistryManualReason =
   | 'admin'
   /** В HR дата увольнения, но учётка не в архиве — возможно, вернулся. */
   | 'returned';
+
+/**
+ * «Вернулись — перерыв отмечен»: в HR учётка не в архиве со старой датой
+ * увольнения, а в Грейдах после неё отмечено возвращение. Справка — сверка
+ * ничего не делает.
+ */
+export type RegistryReturned = {
+  userId: number;
+  hrId: string;
+  email: string;
+  fullName: string;
+  /** Дата увольнения в HR — до возвращения. */
+  hrDismissedAt: string;
+  /** Последнее возвращение в Грейдах, YYYY-MM-DD. */
+  returnedAt: string;
+};
 
 /** «Проверьте вручную»: сверка не трогает, решает человек. */
 export type RegistryManualCheck = {
@@ -505,6 +529,8 @@ export type RegistryPlan = {
   deactivate: RegistryDeactivate[];
   /** «Проверьте вручную»: админы, ушедшие по HR. */
   manualCheck: RegistryManualCheck[];
+  /** «Вернулись — перерыв отмечен» — справка, в отпечаток не входит. */
+  returnedWithBreak: RegistryReturned[];
   /** «Профессия по HR ≠ профессия в Грейдах» — только отчёт. */
   professionMismatch: RegistryProfessionMismatch[];
   skipExcluded: RegistryPerson[];
@@ -630,6 +656,7 @@ export function planRegistrySync({
     update: [],
     deactivate: [],
     manualCheck: [],
+    returnedWithBreak: [],
     skipExcluded: [],
     skipDepartedBefore: [],
     skipDepartedUndated: [],
@@ -896,7 +923,9 @@ export function planRegistrySync({
   // 5. Ушедшие: активный в Грейдах, у кого по email в HR нет ни одной живой
   // учётки. Кого нет в HR, админов, декрет и почасовщиков не деактивируем.
   // Деактивируем, только если все учётки в архиве: не в архиве, но с датой
-  // увольнения — «Проверьте вручную», возможно, вернулся (27.11.2026).
+  // увольнения — «Проверьте вручную», возможно, вернулся (27.11.2026). Если в
+  // Грейдах отмечено возвращение позже этой даты — «Вернулись — перерыв
+  // отмечен» (0.87.0): уже проверено, справка.
   for (const u of users) {
     if (!u.active) continue;
     const recs = hrByEmail.get(normalizeEmail(u.email)) ?? [];
@@ -911,7 +940,12 @@ export function planRegistrySync({
     else if (recs.some((x) => flag(x.maternityLeave))) plan.stats.keptOnLeave++;
     else if (u.employmentType === 'hourly') plan.stats.keptHourly++;
     else if (!recs.every((x) => flag(x.isArchive))) {
-      plan.manualCheck.push({ ...who, hrId: maybeReturned(recs, today)?.id ?? r.id, reason: 'returned' });
+      const back = maybeReturned(recs, today) ?? r;
+      const hrDismissed = normalizeHrDate(back.dismissedAt);
+      const returnedAt = u.lastReturnedAt ? normalizeHrDate(u.lastReturnedAt) : null;
+      if (hrDismissed && returnedAt && returnedAt > hrDismissed) {
+        plan.returnedWithBreak.push({ ...who, hrId: back.id, hrDismissedAt: hrDismissed, returnedAt });
+      } else plan.manualCheck.push({ ...who, hrId: back.id, reason: 'returned' });
     } else if (skipUser.has(u.id)) skippedUser.add(u.id);
     else if (recs.some((x) => skipHr.has(hrKey(x.id)))) skippedHr.add(recs.find((x) => skipHr.has(hrKey(x.id)))!.id);
     else plan.deactivate.push({ ...who, dismissedAt: normalizeHrDate(r.dismissedAt) });
@@ -941,6 +975,7 @@ export function planRegistrySync({
   plan.manualCheck.sort(
     (a, b) => (a.userId ?? Infinity) - (b.userId ?? Infinity) || a.email.localeCompare(b.email),
   );
+  plan.returnedWithBreak.sort((a, b) => a.userId - b.userId);
   plan.conflicts.sort((a, b) => a.kind.localeCompare(b.kind) || byEmail(a, b));
   plan.professionMismatch.sort((a, b) => a.userId - b.userId);
   return plan;

@@ -57,8 +57,11 @@
  * HR, кто в декрете, почасовщиков (числом); никого не активируем; поля
  * существующих людей не перетираем. Признак «ушёл» — архив (27.11.2026):
  * учётка не в архиве, но с датой увольнения (так HR оставляет вернувшихся)
- * — «Проверьте вручную», не деактивируем и не заводим. Вне контура дизайна: отдел Lite и
- * позиция 29 «Дизайн-инженер» (числом).
+ * — «Проверьте вручную», не деактивируем и не заводим; если в Грейдах после
+ * этой даты отмечено возвращение (перерыв в работе, 0.87.0) — справка
+ * «Вернулись — перерыв отмечен» (имена — с --verbose), в отпечаток не
+ * входит. Вне контура дизайна: отдел Lite и позиция 29 «Дизайн-инженер»
+ * (числом).
  *
  * Данные HR — набор lib/hrDataset: живой ClickHouse, если CLICKHOUSE_* заданы
  * и он отвечает, иначе последний слепок из БД (scripts/hr-snapshot.ts).
@@ -81,6 +84,7 @@ import { prisma } from '../src/lib/db';
 import { AUDIT_ACTIONS } from '../src/lib/auditShared';
 import { todayMoscowIso } from '../src/lib/dates';
 import { deactivationWrites } from '../src/lib/deactivation';
+import { breakDate, lastReturnedAt } from '../src/lib/employmentBreaks';
 import { resolve } from 'node:path';
 import { loadHrDataset, type HrDataset, type HrRow } from '../src/lib/hrDataset';
 import { HrSnapshotRejected, importSnapshotAnswers } from '../src/lib/hrSnapshot';
@@ -400,6 +404,18 @@ export function printReport(
         : `нет в Грейдах${v ? ` ${m.fullName} <${m.email}>` : ''}`;
     console.log(`    ${person} · HR ${m.hrId} · ${MANUAL_LABEL[m.reason]}`);
   }
+  // Вернувшиеся с отмеченным перерывом — уже проверены, только справка
+  if (plan.returnedWithBreak.length) {
+    console.log(`  Вернулись — перерыв отмечен: ${plan.returnedWithBreak.length}`);
+    if (v) {
+      for (const r of plan.returnedWithBreak) {
+        console.log(
+          `    ${who(r.userId, r.email, r.fullName)} · HR ${r.hrId} · увольнение в HR ${r.hrDismissedAt}, ` +
+            `вернулся ${r.returnedAt}`,
+        );
+      }
+    }
+  }
   console.log(
     `  Не деактивируем: нет в HR — ${s.notInHr}, в декрете — ${s.keptOnLeave}, почасовщики — ${s.keptHourly}`,
   );
@@ -633,13 +649,23 @@ export async function applyPlan(
       for (const d of plan.deactivate) {
         const u = await tx.user.findUnique({
           where: { id: d.userId },
-          select: { id: true, role: true, active: true, leadId: true, hiredAt: true, dismissedAt: true },
+          select: {
+            id: true,
+            role: true,
+            active: true,
+            leadId: true,
+            hiredAt: true,
+            dismissedAt: true,
+            employmentBreaks: { select: { leftAt: true, returnedAt: true } },
+          },
         });
         if (!u || !u.active || u.role === 'admin' || !canDeactivateUser(actor, u)) {
           unchanged++;
           continue;
         }
-        const w = deactivationWrites(u, {
+        // Вернулся после перерыва — дата увольнения до возвращения старая (lib/deactivation)
+        const returnedAt = lastReturnedAt(u.employmentBreaks);
+        const w = deactivationWrites({ ...u, returnedAt: returnedAt ? breakDate(returnedAt) : null }, {
           actorId,
           today,
           hrDismissedAt: toDate(d.dismissedAt),
@@ -700,6 +726,8 @@ async function main() {
         employmentType: true,
         hiredAt: true,
         dismissedAt: true,
+        // Возвращения после перерыва — «Вернулись — перерыв отмечен»
+        employmentBreaks: { select: { leftAt: true, returnedAt: true } },
       },
     }),
     prisma.excludedEmail.findMany({ select: { email: true } }),
@@ -708,10 +736,11 @@ async function main() {
 
   const plan = planRegistrySync({
     hr,
-    users: users.map((u) => ({
+    users: users.map(({ employmentBreaks, ...u }) => ({
       ...u,
       hiredAt: u.hiredAt?.toISOString() ?? null,
       dismissedAt: u.dismissedAt?.toISOString() ?? null,
+      lastReturnedAt: lastReturnedAt(employmentBreaks),
     })),
     excluded: excluded.map((e) => e.email),
     options: {

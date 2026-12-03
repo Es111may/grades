@@ -422,6 +422,86 @@ describe('printReport — «Проверьте вручную»: возможн�
   });
 });
 
+describe('printReport — «Вернулись — перерыв отмечен» (0.87.0)', () => {
+  const p = planRegistrySync({
+    hr: [{ ...hr[7], id: 'hr-back', email: 'back@example.test', lastNameRu: 'Вернувшийся', dismissedAt: '2025-03-01', isArchive: 0 }],
+    users: [
+      {
+        id: 60,
+        email: 'back@example.test',
+        fullName: 'Вернувшийся',
+        active: true,
+        hiredAt: '2022-01-10T00:00:00.000Z',
+        dismissedAt: null,
+        lastReturnedAt: '2025-06-02',
+      },
+    ],
+    excluded: [],
+    options: { today: '2026-11-27' },
+  });
+  const report = (verbose: boolean) => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void lines.push(a.join(' ')));
+    printReport(p, { verbose, today: '2026-11-27' });
+    vi.restoreAllMocks();
+    return lines.join('\n');
+  };
+
+  it('по умолчанию — только число, без id, имён и почт; в «Проверьте вручную» его нет', () => {
+    const out = report(false);
+    expect(out).toContain('Проверьте вручную — сверка не трогает: 0');
+    expect(out).toContain('Вернулись — перерыв отмечен: 1');
+    for (const x of ['user #60', 'back@', 'Вернувшийся', '2025-06-02']) expect(out).not.toContain(x);
+  });
+
+  it('с --verbose — кто, учётка HR и даты', () => {
+    expect(report(true)).toContain(
+      'user #60 Вернувшийся <back@example.test> · HR hr-back · увольнение в HR 2025-03-01, вернулся 2025-06-02',
+    );
+  });
+
+  it('справка в отпечаток не входит: с перерывом и без — отпечаток тот же', () => {
+    const without = planRegistrySync({
+      hr: [{ ...hr[7], id: 'hr-back', email: 'back@example.test', lastNameRu: 'Вернувшийся', dismissedAt: '2025-03-01', isArchive: 0 }],
+      users: [{ id: 60, email: 'back@example.test', fullName: 'Вернувшийся', active: true, hiredAt: '2022-01-10T00:00:00.000Z', dismissedAt: null }],
+      excluded: [],
+      options: { today: '2026-11-27' },
+    });
+    expect(without.manualCheck).toHaveLength(1);
+    expect(p.returnedWithBreak).toHaveLength(1);
+    expect(planFingerprint(p)).toBe(planFingerprint(without));
+  });
+
+  it('пустая группа — строки нет', () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void lines.push(a.join(' ')));
+    printReport(plan, { verbose: false, today: '2026-10-01' });
+    vi.restoreAllMocks();
+    expect(lines.join('\n')).not.toContain('Вернулись');
+  });
+});
+
+describe('applyPlan — деактивация вернувшегося (0.87.0)', () => {
+  it('дата увольнения в Грейдах — до возвращения: ставим дату из HR, а не оставляем старую', async () => {
+    const { db, calls } = fakeDb({
+      8: {
+        id: 8,
+        role: 'designer',
+        active: true,
+        leadId: null,
+        hiredAt: new Date('2021-01-11T00:00:00Z'),
+        dismissedAt: new Date('2024-02-01T00:00:00Z'),
+        employmentBreaks: [{ leftAt: new Date('2024-02-01T00:00:00Z'), returnedAt: new Date('2024-05-02T00:00:00Z') }],
+      },
+    });
+    await applyPlan(plan, 1, new Map(), db, TODAY);
+    expect((calls['user.updateMany'] as unknown[])[1]).toEqual({
+      where: { id: 8, active: true },
+      data: { active: false, dismissedAt: new Date('2025-09-30T00:00:00Z') },
+    });
+  });
+});
+
 describe('planFingerprint — --apply пишет ровно план из отчёта', () => {
   it('тот же план — тот же отпечаток; другой — другой', () => {
     const again = planRegistrySync({ hr: [...hr, hrLeft], users, excluded: [], options: { today: '2026-10-01' } });
