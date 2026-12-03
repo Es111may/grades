@@ -8,6 +8,7 @@ import { loadHrEconomics } from '@/lib/hrEconomics';
 import { loadSettings } from '@/lib/settings';
 import { displayEconomics, loadDisplayRates } from '@/lib/salaryOverride';
 import { buildEconomicsDataset, inEconomicsContour, type EconomicsDataset, type GradesOverlay } from '@/lib/economics';
+import { normalizeBreaks } from '@/lib/employmentBreaks';
 import {
   PROFESSION_PARAM,
   parseProfessionParam,
@@ -89,6 +90,8 @@ export default async function EconomicsPage({
         active: true,
         hiredAt: true,
         dismissedAt: true,
+        // Перерывы в работе — уход и новый найм в цифрах (lib/economics)
+        employmentBreaks: { select: { leftAt: true, returnedAt: true } },
         avatarUrl: true,
         dismissalType: true,
         dismissalReason: true,
@@ -147,6 +150,7 @@ export default async function EconomicsPage({
     // Дата по Москве: полночь UTC в БД — та же календарная дата
     hiredAt: iso(u.hiredAt),
     dismissedAt: iso(u.dismissedAt),
+    breaks: normalizeBreaks(u.employmentBreaks),
     grade: gradeById.get(u.id) ?? null,
     avatarUrl: avatarSrc(u),
     dismissalType: u.dismissalType,

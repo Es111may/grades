@@ -25,7 +25,14 @@
 //     даты (точка месяца — его последний день);
 //   • ушедших трекаем с TRACK_SINCE (решение Pavel, 01.10.2026): ушедшие
 //     раньше не участвуют ни в рядах, ни в расчётах, помесячный ряд
-//     начинается с этого месяца.
+//     начинается с этого месяца;
+//   • перерыв в работе из Грейдов (0.87.0, lib/employmentBreaks) — как
+//     настоящие уход и новый найм: период работы режется на два (уход —
+//     последний день первого, возвращение — первый день второго). В перерыв
+//     человека нет ни в численности, ни в ФОТ; уход попадает в «Найм и
+//     уходы», возвращение — в найм; в «Куда ушли деньги» вернувшийся после
+//     1 января — ушедший со ставкой на 1 января и нанятый с нынешней, а не
+//     «повышение».
 // Все суммы — ₽/мес «на руки», как в HR. «Для компании» умножает интерфейс.
 //
 // Профессии (0.85.0, lib/profession). Набор считается по одной профессии:
@@ -40,6 +47,7 @@ import { DESIGN, type OtherProfession, type Profession } from './profession';
 import { plannedRaiseState, type HrLogRow } from './compensation';
 import { DISMISSAL_TYPE_LABELS, isDismissalType, type DismissalType } from './dismissal';
 import { isNonGradingBuild } from './employment';
+import { splitStint } from './employmentBreaks';
 import { GRADE_NAMES, type GradeCode } from './types';
 
 // ═══════════════════════════ Типы ═══════════════════════════
@@ -159,6 +167,8 @@ export type GradesOverlay = {
   /** Даты из Грейдов (YYYY-MM-DD или ISO) — главнее HR. */
   hiredAt: string | null;
   dismissedAt: string | null;
+  /** Перерывы в работе (lib/employmentBreaks): уход и возвращение, YYYY-MM-DD. */
+  breaks?: Array<{ leftAt: string; returnedAt: string }>;
   /** Грейд последней опубликованной оценки (effectiveGrade). */
   grade: string | null;
   avatarUrl: string | null;
@@ -312,7 +322,22 @@ export function salaryAt(p: Pick<EconPerson, 'steps'>, d: string): number {
 // ═══════════════════════ Люди и периоды ═══════════════════════
 
 export function isActiveAt(p: Pick<EconPerson, 'stints'>, d: string): boolean {
-  return p.stints.some((s) => s.from <= d && (s.to == null || s.to >= d));
+  return stintAt(p, d) != null;
+}
+
+/** Период работы, на который приходится дата; не работал — null. */
+export function stintAt(p: Pick<EconPerson, 'stints'>, d: string): Stint | null {
+  return p.stints.find((s) => s.from <= d && (s.to == null || s.to >= d)) ?? null;
+}
+
+/**
+ * Работал без перерыва и в день a, и в день b — один период. Вернувшийся
+ * после перерыва (lib/employmentBreaks) между ними — уже нет: для «Куда ушли
+ * деньги», медианы «тех же людей» и «С 1 января» он ушёл и нанят заново.
+ */
+export function sameStintAt(p: Pick<EconPerson, 'stints'>, a: string, b: string): boolean {
+  const s = stintAt(p, a);
+  return s != null && s === stintAt(p, b);
 }
 
 export function inDept(p: Pick<EconPerson, 'dept'>, f: DeptFilter): boolean {
@@ -424,9 +449,11 @@ export function buildEconPeople(input: {
     // Даты — из Грейдов; нет даты найма — из HR
     const from = g.hiredAt ? day(g.hiredAt) : picked.hiredAt ?? EPOCH;
     const to = g.active ? null : day(g.dismissedAt!);
-    const stints: Stint[] = [{ from, to }];
-    // Стартовая ставка — относительно любого найма: и в HR, и в Грейдах
-    const hires = Array.from(new Set([from, ...recs.map((r) => stintOf(r).from)]));
+    // Перерывы в работе — уход и новый найм: период режется (lib/employmentBreaks)
+    const stints: Stint[] = splitStint(from, to, g.breaks);
+    // Стартовая ставка — относительно любого найма: в HR, в Грейдах и
+    // возвращения после перерыва
+    const hires = Array.from(new Set([...stints.map((s) => s.from), ...recs.map((r) => stintOf(r).from)]));
     const log = normalizeLog(recs.flatMap((r) => logById.get(r.id) ?? []));
     const level = levelOf(g, recs.map((r) => r.positionId));
     // Причина из справочника HR — у записи с самым поздним увольнением
@@ -437,7 +464,7 @@ export function buildEconPeople(input: {
     let planned: EconPerson['planned'] = null;
     const pr = g.plannedRaise;
     if (pr && pr.salary != null && pr.salary > 0) {
-      const state = plannedRaiseState({ setAt: pr.setAt, baselineAt: pr.baselineAt }, log, from);
+      const state = plannedRaiseState({ setAt: pr.setAt, baselineAt: pr.baselineAt }, log, stints[stints.length - 1]?.from ?? from);
       if (state === 'active') planned = { at: pr.at ? day(pr.at) : null, salary: pr.salary };
     }
 
@@ -692,7 +719,14 @@ export function bridge(people: EconPerson[], w: EconWindow): Bridge {
       b.end += s1;
       b.endCount++;
     }
-    if (a0 && a1) {
+    // Вернулся после перерыва с 1 января — ушёл и нанят заново, а не «рост»:
+    // ушедший со ставкой на 1 января и нанятый с нынешней (lib/employmentBreaks)
+    if (a0 && a1 && !sameStintAt(p, w.jan1, w.today)) {
+      b.hires += s1;
+      b.hireCount++;
+      b.leavers += s0;
+      b.leaverCount++;
+    } else if (a0 && a1) {
       const d = s1 - s0;
       if (d > 0) {
         b.raises += d;
@@ -739,15 +773,16 @@ export function guideline(b: Bridge, targetRate: number) {
 }
 
 /**
- * Медиана у тех же людей: кто работал и на 1 января, и сейчас. Медиана
- * всех может упасть из-за найма джунов — эта цифра показывает, что было со
- * ставками у оставшихся.
+ * Медиана у тех же людей: кто работал и на 1 января, и сейчас — без
+ * перерыва между ними. Медиана всех может упасть из-за найма джунов — эта
+ * цифра показывает, что было со ставками у оставшихся.
  */
 export function cohortMedianChange(people: EconPerson[], from: string, to: string): { pct: number | null; n: number } {
   const a: number[] = [];
   const b: number[] = [];
   for (const p of people) {
-    if (!isActiveAt(p, from) || !isActiveAt(p, to)) continue;
+    // Вернувшийся после перерыва — не «те же люди»: его ставка — новый найм
+    if (!sameStintAt(p, from, to)) continue;
     const s0 = salaryAt(p, from);
     const s1 = salaryAt(p, to);
     if (!paid(p, s0) || !paid(p, s1)) continue;
@@ -783,7 +818,7 @@ export type LevelRowKey = EconLevel | 'none' | 'hourly';
 export type LevelPerson = {
   p: EconPerson;
   salary: number;
-  /** Ставка на 1 января; null — нанят позже. */
+  /** Ставка на 1 января; null — нанят позже (или вернулся после перерыва). */
   jan1: number | null;
   state: BandState | null;
   planned: EconPerson['planned'];
@@ -831,7 +866,8 @@ export function levelRows(people: EconPerson[], w: EconWindow, profession: Profe
         return {
           p,
           salary,
-          jan1: isActiveAt(p, w.jan1) ? salaryAt(p, w.jan1) : null,
+          // Вернулся после перерыва с 1 января — «Найм <дата>», как новый
+          jan1: sameStintAt(p, w.jan1, w.today) ? salaryAt(p, w.jan1) : null,
           state: band && salary > 0 ? bandState(salary, band) : null,
           planned: p.planned,
         };

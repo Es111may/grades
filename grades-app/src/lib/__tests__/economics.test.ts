@@ -36,6 +36,8 @@ import {
   TRACK_SINCE,
   salaryAt,
   salarySteps,
+  sameStintAt,
+  stintAt,
   showYoY,
   snapshot,
   taxMultiplier,
@@ -818,6 +820,172 @@ describe('buildEconomicsDataset', () => {
     // nohr и inactive (в HR нет записи по email) — нет в HR
     expect(ds.notes).toEqual({ missingInHr: 2, hrOnly: 1 });
     expect(coverage(ds.people, TODAY)).toEqual({ have: 0, total: 1 });
+  });
+});
+
+// ─── Перерывы в работе (0.87.0) ───────────────────────────────────────
+//
+// Вернувшийся — как настоящие уход и новый найм. Окна: 1 января (2026-01-01)
+// — сегодня (2026-10-01) для «Куда ушли деньги» и «С 1 января»; 12 месяцев
+// (2025-10-01; 2026-10-01] для «Найм и уходы».
+
+describe('перерывы в работе — уход и новый найм', () => {
+  it('Грейды → периоды: перерыв режет период, ставка после возвращения — стартовая, не повышение', () => {
+    const { people } = build(
+      [emp({ id: 'e1', hiredAt: '2022-01-10' })],
+      [
+        overlay({
+          hiredAt: '2022-01-10T00:00:00.000Z',
+          breaks: [{ leftAt: '2026-03-20', returnedAt: '2026-06-01' }],
+        }),
+      ],
+      [
+        { employeeId: 'e1', date: '2022-01-10', from: 0, to: 100 * K },
+        // Вернулся на новую ставку — запись в первую неделю после возвращения
+        { employeeId: 'e1', date: '2026-06-03', from: 100 * K, to: 120 * K },
+      ],
+    );
+    const p = people[0];
+    expect(p.stints).toEqual([
+      { from: '2022-01-10', to: '2026-03-20' },
+      { from: '2026-06-01', to: null },
+    ]);
+    expect(salaryAt(p, '2026-06-01')).toBe(120 * K);
+    expect(isActiveAt(p, '2026-03-20')).toBe(true);
+    expect(isActiveAt(p, '2026-03-21')).toBe(false);
+    expect(isActiveAt(p, '2026-05-31')).toBe(false);
+    expect(isActiveAt(p, '2026-06-01')).toBe(true);
+    expect(sameStintAt(p, W.jan1, TODAY)).toBe(false);
+    expect(stintAt(p, TODAY)).toEqual({ from: '2026-06-01', to: null });
+  });
+
+  it('ушедший с перерывом: перерыв режет, после увольнения — нет периода', () => {
+    const { people } = build(
+      [emp({ id: 'e1', hiredAt: '2022-01-10', dismissedAt: '2026-08-31', archived: true })],
+      [
+        overlay({
+          active: false,
+          hiredAt: '2022-01-10',
+          dismissedAt: '2026-08-31',
+          breaks: [{ leftAt: '2025-05-30', returnedAt: '2025-09-01' }],
+        }),
+      ],
+    );
+    expect(people[0].stints).toEqual([
+      { from: '2022-01-10', to: '2025-05-30' },
+      { from: '2025-09-01', to: '2026-08-31' },
+    ]);
+  });
+
+  // Ставка 100 до перерыва, 120 после возвращения
+  const returnee = (key: string, left: string, back: string) =>
+    person({
+      key,
+      hired: '2022-01-10',
+      stints: [
+        { from: '2022-01-10', to: left },
+        { from: back, to: null },
+      ],
+      steps: steps(['1970-01-01', 100], [back, 120]),
+    });
+  const stay = person({ key: 'stay', salary: 90 * K });
+
+  describe('перерыв целиком внутри года (ушёл 20.03, вернулся 01.06)', () => {
+    const p = returnee('in', '2026-03-20', '2026-06-01');
+    const people = [p, stay];
+
+    it('численность и ФОТ: в месяцы перерыва его нет', () => {
+      const series = monthlySeries(people, EMPTY_COMPANY, TODAY);
+      const count = (k: string) => series.find((m) => m.key === k)!.count;
+      const fot = (k: string) => series.find((m) => m.key === k)!.fot;
+      expect([count('2026-02'), count('2026-03'), count('2026-04'), count('2026-05'), count('2026-06')]).toEqual([2, 1, 1, 1, 2]);
+      expect(fot('2026-02')).toBe(190 * K);
+      expect(fot('2026-04')).toBe(90 * K);
+      expect(fot('2026-06')).toBe(210 * K);
+    });
+
+    it('«Куда ушли деньги»: ушёл со ставкой на 1 января и нанят с нынешней — не «повышение»', () => {
+      const b = bridge(people, W);
+      expect(b).toMatchObject({
+        start: 190 * K,
+        startCount: 2,
+        end: 210 * K,
+        endCount: 2,
+        raises: 0,
+        raiseCount: 0,
+        hires: 120 * K,
+        hireCount: 1,
+        leavers: 100 * K,
+        leaverCount: 1,
+        inOut: 0,
+      });
+      expect(b.start + b.raises + b.cuts + b.hires - b.leavers).toBe(b.end);
+    });
+
+    it('«Найм и уходы» за 12 месяцев: один уход и один найм; отток — к средней численности', () => {
+      const series = monthlySeries(people, EMPTY_COMPANY, TODAY);
+      const c = churn(people, [], W, series);
+      expect(c.hires).toBe(1);
+      expect(c.exits).toBe(1);
+      // Причина из HR — к последнему уходу; у ухода на перерыв её нет
+      expect(c.groups.map((g) => [g.id, g.exits.map((x) => x.date)])).toEqual([[NO_REASON_GROUP, ['2026-03-20']]]);
+      const avg = series.slice(-12).reduce((x, m) => x + m.count, 0) / 12;
+      expect(c.turnoverPct).toBeCloseTo((1 / avg) * 100, 6);
+    });
+
+    it('медиана «тех же людей» и «С 1 января»: вернувшийся — как новый, найм — с возвращения', () => {
+      expect(cohortMedianChange(people, W.jan1, TODAY).n).toBe(1);
+      const row = levelRows(people, W).find((r) => r.key === 'middle')!;
+      const x = row.people.find((y) => y.p.key === 'in')!;
+      expect(x.jan1).toBeNull();
+      expect(x.salary).toBe(120 * K);
+      expect(row.hire).toEqual({ count: 1, avg: 120 * K });
+      expect(avgHireSalary(people, W)).toEqual({ count: 1, avg: 120 * K });
+    });
+  });
+
+  describe('перерыв через начало года (ушёл 15.11.2025, вернулся 02.02.2026)', () => {
+    const p = returnee('cross', '2025-11-15', '2026-02-02');
+    const people = [p, stay];
+
+    it('на 1 января его нет: в «Куда ушли деньги» — только найм', () => {
+      const b = bridge(people, W);
+      expect(b).toMatchObject({ startCount: 1, endCount: 2, hires: 120 * K, hireCount: 1, leavers: 0, leaverCount: 0 });
+      expect(b.start + b.raises + b.cuts + b.hires - b.leavers).toBe(b.end);
+    });
+
+    it('численность: ноябрь — март', () => {
+      const series = monthlySeries(people, EMPTY_COMPANY, TODAY);
+      const count = (k: string) => series.find((m) => m.key === k)!.count;
+      expect([count('2025-10'), count('2025-11'), count('2025-12'), count('2026-01'), count('2026-02')]).toEqual([2, 1, 1, 1, 2]);
+    });
+
+    it('за 12 месяцев: и уход (ноябрь), и найм (февраль)', () => {
+      const c = churn(people, [], W, monthlySeries(people, EMPTY_COMPANY, TODAY));
+      expect([c.hires, c.exits]).toEqual([1, 1]);
+    });
+  });
+
+  describe('вернулся в окне, а ушёл раньше 12 месяцев (ушёл 30.06.2025, вернулся 01.03.2026)', () => {
+    const p = returnee('back', '2025-06-30', '2026-03-01');
+
+    it('за 12 месяцев — только найм; на 1 января его нет — в «Куда ушли деньги» найм', () => {
+      const c = churn([p, stay], [], W, monthlySeries([p, stay], EMPTY_COMPANY, TODAY));
+      expect([c.hires, c.exits]).toEqual([1, 0]);
+      expect(bridge([p, stay], W)).toMatchObject({ hireCount: 1, leaverCount: 0 });
+    });
+  });
+
+  describe('перерыв до окон (ушёл 31.01.2024, вернулся 01.04.2024)', () => {
+    const p = returnee('past', '2024-01-31', '2024-04-01');
+
+    it('в этом году — как работавший без перерыва: повышение, а не найм', () => {
+      expect(sameStintAt(p, W.jan1, TODAY)).toBe(true);
+      // Ставка 120 с возвращения и на 1 января, и сейчас — без изменений
+      expect(bridge([p], W)).toMatchObject({ startCount: 1, endCount: 1, hireCount: 0, leaverCount: 0, raiseCount: 0 });
+      const c = churn([p], [], W, monthlySeries([p], EMPTY_COMPANY, TODAY));
+      expect([c.hires, c.exits]).toEqual([0, 0]);
+    });
   });
 });
 
