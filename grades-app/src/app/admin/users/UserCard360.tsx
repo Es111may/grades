@@ -7,6 +7,7 @@ import { Dialog, DialogTitle } from '@/components/ConfirmDialog';
 import PasswordReset from '@/components/PasswordReset';
 import Tooltip from '@/components/Tooltip';
 import PersonPopup, {
+  HireDateValue,
   MENU_ITEM,
   MENU_ITEM_ARMED,
   MENU_ITEM_DANGER,
@@ -22,7 +23,6 @@ import PersonPopup, {
 import { CalendarIcon, CheckIcon, CoinsIcon } from '@/components/icons';
 import type { UserRow } from './UsersClient';
 import { isCommentsLayerOpen } from '@/lib/commentsLayer';
-import { formatTenureShort } from '@/lib/tenure';
 import { roleLabel, roleToneClass } from '@/lib/roleTone';
 import { gradeName } from '@/lib/types';
 
@@ -348,9 +348,9 @@ export default function UserCard360({
   const seeDismissalDate = withDismissal && canViewDismissalDate({ role: meRole });
   const seeDismissalStatus = withDismissal && canViewDismissalStatus({ role: meRole });
   const dismissedAt = withDismissal ? user.dismissedAt ?? null : null;
-  // Стаж — «1 г 10 мес» к дате найма. У уволенных и почасовщиков с датой
-  // увольнения считаем до неё, а не до сегодня (lib/tenure).
-  const tenure = formatTenureShort(user.hiredAt, dismissedAt);
+  // Стаж — «1 г 10 мес» к дате найма (HireDateValue): у неактивного — до даты
+  // увольнения, у остальных — до сегодня, без перерывов в работе (lib/tenure).
+  // Почасовщик работает — его стаж идёт и после «выведен из штата» (0.87.0).
 
   const lastA = history?.assessments?.[0] ?? null;
   const prevA = history?.assessments?.[1] ?? null;
@@ -691,8 +691,7 @@ export default function UserCard360({
             <div className="flex items-center gap-3">
               <span className="text-stone">Дата найма</span>
               <span className="ml-auto text-ink text-right">
-                {formatDate(user.hiredAt)}
-                {tenure && <span className="text-stone"> · {tenure}</span>}
+                <HireDateValue person={{ ...user, hiredAt: user.hiredAt }} />
               </span>
             </div>
           )}

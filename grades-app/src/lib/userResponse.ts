@@ -10,12 +10,17 @@
 //     база пересмотра (plannedRaiseBaselineAt) — служебная, считается по
 //     данным HR как есть и клиенту не нужна — никому;
 //   • аватар — ссылкой /api/avatar вместо data URL (lib/avatar): ответ
-//     сливается в строку списка, и base64 не должен туда вернуться.
+//     сливается в строку списка, и base64 не должен туда вернуться;
+//   • перерывы в работе (0.87.0, lib/employmentBreaks), если запись пришла
+//     с ними (employmentBreaks в include): длина для стажа (breakGap) —
+//     всем, даты — только админу и лиду, как дата увольнения.
 //
 // Только для сервера: lib/avatar тянет node:crypto.
 
 import { canViewCompensation } from './compPermissions';
 import { canViewDismissalDate, canViewDismissalStatus } from './dismissal';
+import { breaksForViewer, type BreakInput } from './employmentBreaks';
+import { todayMoscowIso } from './dates';
 import { avatarSrc } from './avatar';
 
 // seesAllProfessions — владелец, вошедший сам (lib/profession): ему видны
@@ -32,12 +37,26 @@ const PLANNED_RAISE_KEYS = [
 ] as const;
 
 export function userForViewer<
-  T extends { id: number; leadId: number | null; profession: string | null | undefined },
+  T extends {
+    id: number;
+    leadId: number | null;
+    profession: string | null | undefined;
+    employmentBreaks?: BreakInput[];
+  },
 >(
   user: T,
   me: Viewer,
 ): Partial<T> {
   const out = { ...user } as Record<string, unknown>;
+  // Перерывы — до вырезания даты увольнения: окно стажа у неактивного — до неё
+  if (Array.isArray(out.employmentBreaks)) {
+    const person = user as unknown as { hiredAt: Date | null; active: boolean; dismissedAt: Date | null };
+    delete out.employmentBreaks;
+    Object.assign(
+      out,
+      breaksForViewer(user.employmentBreaks as BreakInput[], person, me, todayMoscowIso()),
+    );
+  }
   delete out.passwordHash;
   delete out.plannedRaiseBaselineAt;
   if (!canViewDismissalDate(me)) delete out.dismissedAt;

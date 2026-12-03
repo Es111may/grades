@@ -10,7 +10,8 @@
 import type { PlannedRaiseRow } from '@/components/PlannedRaiseBadge';
 import { GRADE_ORDER, type GradeCode } from './types';
 import { compareSalaryCells, salaryCell } from './teamSalary';
-import { tenureMonths, tenureUntil } from './tenure';
+import { personTenureMonths, type TenureGap } from './tenure';
+import type { EmploymentBreak } from './employmentBreaks';
 import type { OtherProfession } from './profession';
 
 export type ProfessionRow = {
@@ -34,6 +35,9 @@ export type ProfessionRow = {
   dismissedAt?: string | null;
   dismissalType?: string | null;
   dismissalReason?: string | null;
+  /** Перерывы в работе (0.87.0): длина — для стажа, даты — владельцу-админу (lib/employmentBreaks). */
+  breakGap?: TenureGap;
+  employmentBreaks?: EmploymentBreak[];
   /** Текущая ставка, ₽ (lib/teamSalary → rowSalary); null — нет данных в HR. */
   salary?: number | null;
   /** Невыполненный плановый пересмотр — бейдж на аватарке. */
@@ -96,8 +100,9 @@ export function sortProfessionRows<T extends ProfessionRow>(
       av = (a.department ?? '').toLowerCase();
       bv = (b.department ?? '').toLowerCase();
     } else if (key === 'tenure') {
-      av = tenureMonths(a.hiredAt, tenureUntil(a));
-      bv = tenureMonths(b.hiredAt, tenureUntil(b));
+      // Стаж без перерывов в работе (lib/tenure)
+      av = personTenureMonths(a);
+      bv = personTenureMonths(b);
     } else {
       av = a.fullName.toLowerCase();
       bv = b.fullName.toLowerCase();

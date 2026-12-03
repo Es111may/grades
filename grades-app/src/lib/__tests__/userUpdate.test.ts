@@ -33,6 +33,14 @@ describe('needsDismissalDate — дата увольнения при деакт
   it('дата есть, найма нет — не трогаем', () => {
     expect(needsDismissalDate({ dismissedAt: d('2026-09-01'), hiredAt: null })).toBe(false);
   });
+  it('вернулся после перерыва: дата раньше возвращения — старая, ставим новую', () => {
+    const returnee = { hiredAt: d('2022-01-10'), returnedAt: d('2025-06-01') };
+    expect(needsDismissalDate({ ...returnee, dismissedAt: d('2025-03-01') })).toBe(true);
+    expect(needsDismissalDate({ ...returnee, dismissedAt: d('2025-06-01') })).toBe(false);
+    expect(needsDismissalDate({ ...returnee, dismissedAt: d('2026-09-01') })).toBe(false);
+    // Возвращение есть, найма нет — меряем от возвращения
+    expect(needsDismissalDate({ hiredAt: null, returnedAt: d('2025-06-01'), dismissedAt: d('2025-03-01') })).toBe(true);
+  });
 });
 
 describe('todayMoscowDate', () => {

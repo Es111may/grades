@@ -4,17 +4,24 @@
 // Права проверяет вызывающий (canDeactivateUser); здесь — только записи.
 //
 // Правила (решение владельца): active = false; дата увольнения ставится сама,
-// если её нет или она осталась от прошлого трудоустройства (раньше найма,
-// needsDismissalDate). Интерфейс ставит сегодняшнюю по Москве; сверка с HR —
-// дату увольнения из HR, если она не раньше найма и не в будущем, иначе тоже
+// если её нет или она осталась от прошлого трудоустройства (раньше найма или
+// последнего возвращения после перерыва, needsDismissalDate). Интерфейс
+// ставит сегодняшнюю по Москве; сверка с HR — дату увольнения из HR, если
+// она не раньше начала нынешнего периода и не в будущем, иначе тоже
 // сегодняшнюю. В «Действия» — USER_DEACTIVATED и, если дату поставили,
 // DISMISSAL_UPDATED с auto: true — без типа и причины ухода (журнал видит лид).
 
 import type { Prisma } from '@prisma/client';
 import { AUDIT_ACTIONS } from './auditShared';
-import { needsDismissalDate } from './userUpdate';
+import { currentStintStart, needsDismissalDate } from './userUpdate';
 
-export type DeactivationTarget = { id: number; hiredAt: Date | null; dismissedAt: Date | null };
+export type DeactivationTarget = {
+  id: number;
+  hiredAt: Date | null;
+  dismissedAt: Date | null;
+  /** Последнее возвращение после перерыва в работе (lib/employmentBreaks), если было. */
+  returnedAt?: Date | null;
+};
 
 export type DeactivationWrites = {
   /** Поля пользователя. */
@@ -41,10 +48,8 @@ export function deactivationWrites(
   let dismissedAt = target.dismissedAt;
   if (auto) {
     const hr = opts.hrDismissedAt ?? null;
-    const hrFits =
-      !!hr &&
-      hr.getTime() <= opts.today.getTime() &&
-      !(target.hiredAt && hr.getTime() < target.hiredAt.getTime());
+    const start = currentStintStart(target);
+    const hrFits = !!hr && hr.getTime() <= opts.today.getTime() && !(start && hr.getTime() < start.getTime());
     dismissedAt = hrFits ? hr : opts.today;
   }
   const entry = (action: string, details: Prisma.InputJsonObject): Prisma.AuditLogCreateManyInput => ({

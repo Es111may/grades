@@ -7,6 +7,8 @@
 //   • PersonPopup — затемнение, карточка, hero (аврора, крестик, аватар,
 //     имя, почта, ряды чипов), секции, закреплённый ряд действий и меню «⋯»;
 //   • PopupSection / SectionDivider — секции «лейбл—значение»;
+//   • HireDateValue — значение строки «Дата найма»: дата, стаж без перерывов
+//     и подсказка о перерывах в работе (0.87.0);
 //   • usePopupMenu + PopupMenuTrigger + PopupMenuPanel + MENU_ITEM* — меню
 //     «⋯»: по ховеру с грейсом, по клику, клик мимо закрывает;
 //   • POPUP_ACTION — текстовые кнопки ряда действий.
@@ -15,8 +17,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Avatar from '@/components/Avatar';
 import TitleAurora from '@/components/TitleAurora';
+import Tooltip from '@/components/Tooltip';
 import { CloseIcon } from '@/components/icons';
 import { isFromCommentsLayer } from '@/lib/commentsLayer';
+import { formatDateShort } from '@/lib/dates';
+import { breakHint, breakLines, type EmploymentBreak } from '@/lib/employmentBreaks';
+import { personTenureShort, type TenurePerson } from '@/lib/tenure';
 
 export default function PersonPopup({
   anchor,
@@ -169,6 +175,47 @@ export function PopupRow({ label, children }: { label: string; children: ReactNo
       <span className="text-stone">{label}</span>
       <span className="ml-auto text-ink text-right">{children}</span>
     </div>
+  );
+}
+
+/**
+ * Значение строки «Дата найма»: «10 мар. 2020 · 6 г 6 мес». Стаж — без
+ * перерывов в работе (lib/tenure). Если человек уходил и вернулся, а
+ * зрителю видны даты перерывов (админ и лид — сервер других без них и
+ * оставляет), — тихая подсказка «· перерыв 2 мес», в хинте — даты.
+ */
+export function HireDateValue({
+  person,
+}: {
+  person: TenurePerson & { hiredAt: string; employmentBreaks?: EmploymentBreak[] };
+}) {
+  const tenure = personTenureShort(person);
+  const hint = breakHint(person.employmentBreaks);
+  return (
+    <>
+      {formatDateShort(person.hiredAt)}
+      {tenure && <span className="text-stone"> · {tenure}</span>}
+      {hint && (
+        <>
+          <span className="text-stone"> · </span>
+          {/* Портал — секции поп-апа в overflow-контейнере; справа — край поп-апа */}
+          <Tooltip
+            portal
+            align="right"
+            maxWidth={320}
+            text={breakLines(person.employmentBreaks).map((line) => (
+              <span key={line} className="block whitespace-nowrap">
+                {line}
+              </span>
+            ))}
+          >
+            <span className="text-stone underline decoration-dotted decoration-ash underline-offset-[3px] cursor-default">
+              {hint}
+            </span>
+          </Tooltip>
+        </>
+      )}
+    </>
   );
 }
 

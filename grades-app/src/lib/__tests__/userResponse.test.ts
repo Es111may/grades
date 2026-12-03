@@ -103,3 +103,45 @@ describe('userForViewer', () => {
     expect(userForViewer({ ...row, avatarUrl: null }, admin).avatarUrl).toBeNull();
   });
 });
+
+describe('userForViewer — перерывы в работе (0.87.0)', () => {
+  // Выдуманный вернувшийся: найм 10.03.2020, перерыв 01.09–25.11.2025, сейчас работает
+  const D = (d: string) => new Date(`${d}T00:00:00.000Z`);
+  const returnee = {
+    ...row,
+    active: true,
+    hiredAt: D('2020-03-10'),
+    dismissedAt: null,
+    employmentBreaks: [{ leftAt: D('2025-09-01'), returnedAt: D('2025-11-25') }],
+  };
+
+  it('админ и лид — даты перерывов днями и длина для стажа', () => {
+    for (const me of [admin, ownLead, otherLead]) {
+      const r = userForViewer(returnee, me) as Record<string, unknown>;
+      expect(r.employmentBreaks).toEqual([{ leftAt: '2025-09-01', returnedAt: '2025-11-25' }]);
+      expect(r.breakGap).toEqual({ months: 2, days: 24 });
+    }
+  });
+
+  it('стардиз и аноним — только длина, дат нет вовсе', () => {
+    for (const me of [stardiz, { id: 30, role: 'designer' }, null]) {
+      const r = userForViewer(returnee, me) as Record<string, unknown>;
+      expect(r).not.toHaveProperty('employmentBreaks');
+      expect(r.breakGap).toEqual({ months: 2, days: 24 });
+      expect(JSON.stringify(r)).not.toContain('2025-09-01');
+      expect(JSON.stringify(r)).not.toContain('2025-11-25');
+    }
+  });
+
+  it('без перерывов в include — пустые поля (ответ затирает старое в строке)', () => {
+    const r = userForViewer({ ...returnee, employmentBreaks: [] }, admin) as Record<string, unknown>;
+    expect(r.employmentBreaks).toEqual([]);
+    expect(r.breakGap).toEqual({ months: 0, days: 0 });
+  });
+
+  it('запись без include перерывов — полей нет, как раньше', () => {
+    const r = userForViewer(row, admin) as Record<string, unknown>;
+    expect(r).not.toHaveProperty('employmentBreaks');
+    expect(r).not.toHaveProperty('breakGap');
+  });
+});

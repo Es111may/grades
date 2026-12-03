@@ -49,6 +49,12 @@ describe('canSeeAuditEntry', () => {
     expect(canSeeAuditEntry(stardiz, { action: 'dismissal_updated', targetType: 'user', targetId: 101 }, [])).toBe(false);
     expect(canSeeAuditEntry(stardiz, raise(101), [])).toBe(false);
   });
+  it('перерывы в работе — как увольнение: лиду да, стардизу нет', () => {
+    const breaks = { action: 'employment_breaks_updated', targetType: 'user', targetId: 101 };
+    expect(canSeeAuditEntry(admin, breaks, [])).toBe(true);
+    expect(canSeeAuditEntry(lead, breaks, compIds)).toBe(true);
+    expect(canSeeAuditEntry(stardiz, breaks, [])).toBe(false);
+  });
   it('обычные события не режутся', () => {
     expect(canSeeAuditEntry(lead, { action: 'grading_date_set', targetType: 'user', targetId: 101 }, compIds)).toBe(true);
   });
@@ -78,5 +84,6 @@ describe('auditVisibilityWhere', () => {
   it('не-админу и не-лиду — ещё и без увольнений', () => {
     const where = auditVisibilityWhere(stardiz, []) as { AND: unknown[] };
     expect(where.AND).toContainEqual({ action: { not: 'dismissal_updated' } });
+    expect(where.AND).toContainEqual({ action: { not: 'employment_breaks_updated' } });
   });
 });

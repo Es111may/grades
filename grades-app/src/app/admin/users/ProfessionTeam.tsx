@@ -20,7 +20,7 @@ import {
   type ProfessionSortKey,
 } from '@/lib/professionTeam';
 import { salaryCell } from '@/lib/teamSalary';
-import { formatTenure, tenureMonths, tenureUntil } from '@/lib/tenure';
+import { formatTenure, personTenureMonths } from '@/lib/tenure';
 
 export default function ProfessionTeam({
   profession,
@@ -146,7 +146,7 @@ export default function ProfessionTeam({
                   {u.department ? <NeutralChip>{u.department}</NeutralChip> : <span className="text-ash">—</span>}
                 </td>
                 <td className="py-3 px-4 text-center text-stone whitespace-nowrap">
-                  {formatTenure(tenureMonths(u.hiredAt, tenureUntil(u)))}
+                  {formatTenure(personTenureMonths(u))}
                 </td>
                 {/* Ставку владелец видит у всех, как админ у дизайнеров: «—» —
                     нет данных в HR (у неактивных ставки в строке нет) */}

@@ -3,8 +3,8 @@
 // «Действия» открыты лиду, а в журнал пишутся и деньги: плановый пересмотр
 // з/п и премии. Лид видит их только про тех, чьи деньги ему можно видеть
 // (lib/compPermissions) — иначе чужая команда или бывший подопечный
-// просвечивали бы через журнал. Увольнение — только тем, кто видит его дату
-// (lib/dismissal).
+// просвечивали бы через журнал. Увольнение и перерывы в работе — только тем,
+// кто видит дату увольнения (lib/dismissal, lib/employmentBreaks).
 //
 // Фильтр отдаётся как условие Prisma, а не фильтром после выборки: иначе
 // страница «Загрузить ещё» приходила бы неполной, и клиент решил бы, что
@@ -23,6 +23,7 @@ import { canViewDismissalDate } from './dismissal';
 /** Префиксы денежных событий: planned_raise_* и bonus_*. */
 const COMP_ACTION_PREFIXES = ['planned_raise_', 'bonus_'] as const;
 const DISMISSAL_UPDATED = 'dismissal_updated';
+const EMPLOYMENT_BREAKS_UPDATED = 'employment_breaks_updated';
 
 type Viewer = { id: number; role: string };
 
@@ -68,6 +69,7 @@ export function auditVisibilityWhere(
   ];
   if (!canViewDismissalDate(viewer)) {
     and.push({ action: { not: DISMISSAL_UPDATED } });
+    and.push({ action: { not: EMPLOYMENT_BREAKS_UPDATED } });
   }
   if (hidden) and.push(hidden);
   return { AND: and };
@@ -94,6 +96,8 @@ export function canSeeAuditEntry(
       compViewableUserIds.includes(entry.targetId);
     if (!ok) return false;
   }
-  if (entry.action === DISMISSAL_UPDATED && !canViewDismissalDate(viewer)) return false;
+  if ((entry.action === DISMISSAL_UPDATED || entry.action === EMPLOYMENT_BREAKS_UPDATED) && !canViewDismissalDate(viewer)) {
+    return false;
+  }
   return true;
 }

@@ -16,12 +16,26 @@ function dayKey(d: DateLike): string | null {
 //
 // Решение Pavel: деактивация сама ставит дату увольнения. Ставим, если даты
 // нет или она раньше даты найма — это вернувшийся человек, и старая дата
-// относится к прошлому трудоустройству.
+// относится к прошлому трудоустройству. С 0.87.0 вернувшийся — это ещё и
+// перерыв в работе (lib/employmentBreaks): дата найма остаётся первой, а
+// нынешний период начался с последнего возвращения — дата увольнения раньше
+// него тоже старая.
 
-/** Нужна ли человеку новая дата увольнения при деактивации. */
-export function needsDismissalDate(u: { dismissedAt: DateLike; hiredAt: DateLike }): boolean {
+/**
+ * Нужна ли человеку новая дата увольнения при деактивации. returnedAt —
+ * последнее возвращение после перерыва (lib/employmentBreaks), если было.
+ */
+export function needsDismissalDate(u: { dismissedAt: DateLike; hiredAt: DateLike; returnedAt?: DateLike }): boolean {
   if (!u.dismissedAt) return true;
-  return !!u.hiredAt && u.dismissedAt.getTime() < u.hiredAt.getTime();
+  const start = currentStintStart(u);
+  return !!start && u.dismissedAt.getTime() < start.getTime();
+}
+
+/** Начало нынешнего периода работы: последнее возвращение после перерыва, иначе найм. */
+export function currentStintStart(u: { hiredAt: DateLike; returnedAt?: DateLike }): Date | null {
+  const r = u.returnedAt ?? null;
+  if (!u.hiredAt) return r;
+  return r && r.getTime() > u.hiredAt.getTime() ? r : u.hiredAt;
 }
 
 /**

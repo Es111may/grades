@@ -21,6 +21,8 @@ import { isGradable, isGradingExempt } from '@/lib/employment';
 import { canViewCompensation } from '@/lib/compPermissions';
 import { canViewDismissalDate } from '@/lib/dismissal';
 import { needsDismissalDate, todayMoscowDate } from '@/lib/userUpdate';
+import { breakDate, lastReturnedAt, type EmploymentBreak } from '@/lib/employmentBreaks';
+import type { TenureGap } from '@/lib/tenure';
 import { PERSON_PARAM, parsePersonParam, withPersonParam } from '@/lib/personParam';
 import { portraitHref, type PortraitHrefPerson } from '@/lib/portraitHref';
 import type { PlannedRaiseRow } from '@/components/PlannedRaiseBadge';
@@ -120,6 +122,12 @@ export type UserRow = {
   /** Phase 23.4 — тип и причина увольнения. Только у админа (lib/dismissal). */
   dismissalType?: string | null;
   dismissalReason?: string | null;
+  /** 0.87.0 — длина перерывов в работе: из стажа вычитается (lib/tenure).
+   *  Сервер кладёт её всем, кто видит стаж. */
+  breakGap?: TenureGap;
+  /** 0.87.0 — даты перерывов. Сервер кладёт их только админу и лиду
+   *  (lib/employmentBreaks). */
+  employmentBreaks?: EmploymentBreak[];
   // Phase 23.2 — план грейдирования
   nextGradingAt?: string | null;
   nextGradingSetAt?: string | null;
@@ -673,14 +681,17 @@ export default function UsersClient({
   }
 
   // Деактивация сама ставит дату увольнения (сервер, lib/userUpdate): если
-  // её нет или она раньше найма — сегодня по Москве. Ответ DELETE даты не
-  // несёт — применяем то же правило, чтобы поп-ап показал её без
-  // перезагрузки. Дата, которую вернул сервер (patch), главнее.
+  // её нет или она раньше найма (или последнего возвращения после перерыва)
+  // — сегодня по Москве. Ответ DELETE даты не несёт — применяем то же
+  // правило, чтобы поп-ап показал её без перезагрузки. Дата, которую вернул
+  // сервер (patch), главнее.
   function deactivate<T extends UserRow>(u: T, patch?: Partial<UserRow>): T {
     const seeDate = canViewDismissalDate({ role: meRole });
+    const returnedAt = lastReturnedAt(u.employmentBreaks);
     const auto = needsDismissalDate({
       dismissedAt: u.dismissedAt ? new Date(u.dismissedAt) : null,
       hiredAt: u.hiredAt ? new Date(u.hiredAt) : null,
+      returnedAt: returnedAt ? breakDate(returnedAt) : null,
     })
       ? todayMoscowDate().toISOString()
       : u.dismissedAt ?? null;

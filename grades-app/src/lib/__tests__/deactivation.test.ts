@@ -66,3 +66,32 @@ describe('deactivationWrites — сверка с HR', () => {
     expect(w.data).toEqual({ active: false });
   });
 });
+
+describe('deactivationWrites — вернувшийся после перерыва (0.87.0)', () => {
+  // Найм — первый, перерыв: ушёл 01.03.2025, вернулся 01.06.2025
+  const returnee = { id: 5, hiredAt: D('2024-01-01'), returnedAt: D('2025-06-01') };
+
+  it('дата увольнения от ухода перед перерывом — старая: ставим новую', () => {
+    const w = deactivationWrites({ ...returnee, dismissedAt: D('2025-03-01') }, { actorId: 1, today: TODAY });
+    expect(w.data.dismissedAt).toEqual(TODAY);
+    expect(w.audits[1].details).toMatchObject({ before: '2025-03-01', after: '2026-11-27', auto: true });
+  });
+
+  it('дата после возвращения — не трогаем', () => {
+    const w = deactivationWrites({ ...returnee, dismissedAt: D('2026-10-31') }, { actorId: 1, today: TODAY });
+    expect(w.data).toEqual({ active: false });
+  });
+
+  it('сверка: дата из HR до возвращения — старая, сегодняшняя; после — из HR', () => {
+    const old = deactivationWrites(
+      { ...returnee, dismissedAt: null },
+      { actorId: 1, today: TODAY, hrDismissedAt: D('2025-03-01') },
+    );
+    expect(old.data.dismissedAt).toEqual(TODAY);
+    const fresh = deactivationWrites(
+      { ...returnee, dismissedAt: null },
+      { actorId: 1, today: TODAY, hrDismissedAt: D('2026-09-30') },
+    );
+    expect(fresh.data.dismissedAt).toEqual(D('2026-09-30'));
+  });
+});

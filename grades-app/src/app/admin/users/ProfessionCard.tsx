@@ -5,7 +5,8 @@
 //   • шапка: аватар, имя, почта; чипы — уровень, должность, отдел;
 //   • «Уровень» — шесть ступеней шкалы дизайнеров (GRADE_CODES), выбор
 //     сохраняется сразу (PUT /api/users/[id]/level, пишется в «Действия»);
-//   • «Команда» — даты найма и увольнения, статус ухода;
+//   • «Команда» — даты найма и увольнения, статус ухода; стаж без перерывов
+//     в работе и подсказка о них — как у 360 (HireDateValue);
 //   • «Зарплата» — тот же SalaryBlock, что у дизайнера: ставка, история
 //     пересмотров, плановый пересмотр и премии из меню «⋯»;
 //   • меню «⋯» — пересмотр, премия, деактивация.
@@ -17,6 +18,7 @@ import NeutralChip from '@/components/Chip';
 import Segmented from '@/components/Segmented';
 import SalaryBlock, { useCompensation } from '@/components/SalaryBlock';
 import PersonPopup, {
+  HireDateValue,
   MENU_ITEM,
   MENU_ITEM_ARMED,
   MENU_ITEM_DANGER,
@@ -35,7 +37,6 @@ import { formatDateShort as formatDate } from '@/lib/dates';
 import { DISMISSAL_TYPE_LABELS, isDismissalType } from '@/lib/dismissal';
 import { MANUAL_GRADE_CODES, PROFESSION_LABELS, manualGradeLabel } from '@/lib/profession';
 import type { ProfessionRow } from '@/lib/professionTeam';
-import { formatTenureShort } from '@/lib/tenure';
 import { GRADE_NAMES } from '@/lib/types';
 
 const LEVEL_OPTIONS = MANUAL_GRADE_CODES.map((code) => ({ value: code, label: GRADE_NAMES[code] }));
@@ -130,7 +131,6 @@ export default function ProfessionCard({
   }
 
   const dismissedAt = !person.active ? person.dismissedAt ?? null : null;
-  const tenure = formatTenureShort(person.hiredAt, dismissedAt);
   const level = manualGradeLabel(person.manualGrade);
   const showStatus = !person.active && (isDismissalType(person.dismissalType) || !!person.dismissalReason);
   const hasTeam = !!person.hiredAt || !person.active;
@@ -234,8 +234,7 @@ export default function ProfessionCard({
           <PopupSection title="Команда" anchor="popup-profession-team">
             {person.hiredAt && (
               <PopupRow label="Дата найма">
-                {formatDate(person.hiredAt)}
-                {tenure && <span className="text-stone"> · {tenure}</span>}
+                <HireDateValue person={{ ...person, hiredAt: person.hiredAt }} />
               </PopupRow>
             )}
             {!person.active && (

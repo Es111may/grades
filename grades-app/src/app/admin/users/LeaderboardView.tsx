@@ -12,7 +12,7 @@ import AvatarWithRaise from '@/components/PlannedRaiseBadge';
 import PersonLink from '@/components/PersonLink';
 import { SalaryTd, SortableTh } from '@/components/TeamTable';
 import { compareSalaryCells, salaryCell } from '@/lib/teamSalary';
-import { formatTenure, tenureMonths, tenureUntil } from '@/lib/tenure';
+import { formatTenure, personTenureMonths } from '@/lib/tenure';
 import { isGradingExempt, isNonGradingBuild } from '@/lib/employment';
 import { gradeName } from '@/lib/types';
 
@@ -135,8 +135,9 @@ export default function LeaderboardView({
         av = a.onTimePercent ?? -1;
         bv = b.onTimePercent ?? -1;
       } else if (sortKey === 'tenure') {
-        av = tenureMonths(a.hiredAt, tenureUntil(a));
-        bv = tenureMonths(b.hiredAt, tenureUntil(b));
+        // Стаж без перерывов в работе (lib/tenure)
+        av = personTenureMonths(a);
+        bv = personTenureMonths(b);
       } else if (sortKey === 'salary') {
         // Ставки по направлению, за ними «—», в конце пустые — в обе стороны
         return compareSalaryCells(
@@ -368,7 +369,7 @@ export default function LeaderboardView({
                   </td>
                 ))}
                 <td className="py-3 px-4 text-center text-stone whitespace-nowrap">
-                  {formatTenure(tenureMonths(u.hiredAt, tenureUntil(u)))}
+                  {formatTenure(personTenureMonths(u))}
                 </td>
                 {showSalary && <SalaryTd cell={salaryCell(u.salary, salaryVisible(u))} />}
               </tr>

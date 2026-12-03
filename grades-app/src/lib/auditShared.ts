@@ -27,6 +27,9 @@ export const AUDIT_ACTIONS = {
   GRADING_DATE_CLEARED: 'grading_date_cleared',
   EMPLOYMENT_TYPE_CHANGED: 'employment_type_changed',
   DISMISSAL_UPDATED: 'dismissal_updated',
+  // 0.87.0 — перерывы в работе (lib/employmentBreaks): список целиком. В
+  // details — только даты: before/after — [[уход, возвращение], …].
+  EMPLOYMENT_BREAKS_UPDATED: 'employment_breaks_updated',
   PLANNED_RAISE_SET: 'planned_raise_set',
   PLANNED_RAISE_CLEARED: 'planned_raise_cleared',
   BONUS_CREATED: 'bonus_created',
@@ -87,6 +90,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   grading_date_cleared: 'Дата грейдирования снята',
   employment_type_changed: 'Формат занятости изменён',
   dismissal_updated: 'Изменено увольнение',
+  employment_breaks_updated: 'Изменены перерывы в работе',
   planned_raise_set: 'Плановый пересмотр з/п',
   planned_raise_cleared: 'Плановый пересмотр снят',
   bonus_created: 'Премия внесена',

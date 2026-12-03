@@ -19,6 +19,15 @@ import { managesAdmins } from '@/lib/primaryAdmin';
 import { canSetGradingDate } from '@/lib/gradingPlan';
 import { canSetEmploymentType, nonGradingBuildNote } from '@/lib/employment';
 import { DISMISSAL_TYPES, canEditDismissal } from '@/lib/dismissal';
+import {
+  breakDate,
+  breakPairs,
+  checkBreaks,
+  lastReturnedAt,
+  normalizeBreaks,
+  type EmploymentBreak,
+} from '@/lib/employmentBreaks';
+import { todayMoscowIso } from '@/lib/dates';
 import { userForViewer } from '@/lib/userResponse';
 import { GRADE_CODES } from '@/lib/types';
 import { parseAvatarInput } from '@/lib/avatarShared';
@@ -37,12 +46,19 @@ import {
   todayMoscowDate,
 } from '@/lib/userUpdate';
 
+/** Перерывы в работе (lib/employmentBreaks) — даты; под зрителя их режет userForViewer. */
+const BREAKS_SELECT = {
+  select: { id: true, leftAt: true, returnedAt: true },
+  orderBy: { leftAt: 'asc' },
+} as const;
+
 /** Связи в ответе PATCH/DELETE — те же, что в строке списка. */
 const USER_RESPONSE_INCLUDE = {
   build: true,
   lead: { select: { id: true, fullName: true } },
   stardiz: { select: { id: true, fullName: true } },
   nextGradingSetBy: { select: { id: true, fullName: true } },
+  employmentBreaks: BREAKS_SELECT,
 } as const;
 
 const updateUserSchema = z.object({
@@ -70,6 +86,11 @@ const updateUserSchema = z.object({
   dismissedAt: z.string().nullable().optional(),
   dismissalType: z.enum(DISMISSAL_TYPES).nullable().optional(),
   dismissalReason: z.string().trim().max(300).nullable().optional(),
+  // 0.87.0 — перерывы в работе, список целиком (даты YYYY-MM-DD). Ставит
+  // только админ, проверки — checkBreaks (lib/employmentBreaks).
+  employmentBreaks: z
+    .array(z.object({ leftAt: z.string(), returnedAt: z.string() }).strict())
+    .optional(),
 });
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
@@ -93,7 +114,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // Человек не из дизайна — только владельцу, вошедшему сам (lib/profession);
   // остальным его нет: 404, как несуществующего
   const pv = await loadProfessionViewer(me);
-  const existing = await prisma.user.findUnique({ where: { id: userId, ...visibleUsersWhere(pv) } });
+  const existing = await prisma.user.findUnique({
+    where: { id: userId, ...visibleUsersWhere(pv) },
+    include: { employmentBreaks: BREAKS_SELECT },
+  });
   if (!existing) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
@@ -215,6 +239,14 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (dismissedAtInput && Number.isNaN(dismissedAtInput.getTime())) {
     return NextResponse.json({ error: 'Некорректная дата увольнения' }, { status: 400 });
   }
+  // Перерывы в работе (lib/employmentBreaks) — как увольнение: только админ,
+  // 403 на само присутствие поля. Модалка лида его не шлёт.
+  if (data.employmentBreaks !== undefined && !canEditDismissal(me)) {
+    return NextResponse.json(
+      { error: 'Перерывы в работе может менять только админ' },
+      { status: 403 },
+    );
+  }
 
   // Формат занятости: почасовщик — только дизайнер. При любой другой итоговой
   // роли формат — штат: стардиз из почасовщиков перестаёт быть почасовщиком.
@@ -279,17 +311,44 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const dismissalReason =
     data.dismissalReason === undefined ? undefined : data.dismissalReason || null;
   let dismissedAt = data.dismissedAt !== undefined ? dismissedAtInput : existing.dismissedAt;
+  // Перерывы после правки: пришли — новые, иначе прежние
+  const breaksInput = data.employmentBreaks ?? existing.employmentBreaks;
+  const returnedAt = lastReturnedAt(breaksInput);
   // Деактивация сама ставит дату увольнения, если её нет или она осталась
-  // от прошлого трудоустройства (раньше найма) — решение Pavel.
+  // от прошлого трудоустройства (раньше найма или последнего возвращения
+  // после перерыва) — решение Pavel.
   const autoDismissal =
     activeChanged &&
     data.active === false &&
     needsDismissalDate({
       dismissedAt,
       hiredAt: hiredAt !== undefined ? hiredAt : existing.hiredAt,
+      returnedAt: returnedAt ? breakDate(returnedAt) : null,
     });
   if (autoDismissal) dismissedAt = todayMoscowDate();
   const dismissalDateChanged = dayKey(existing.dismissedAt) !== dayKey(dismissedAt);
+
+  // Перерывы проверяем вместе с итоговыми датами карточки: пришли новые —
+  // их; поменялись найм, увольнение или активность — прежние тоже (уход не
+  // раньше найма, у неактивного возвращение не позже увольнения).
+  const hiredAtChanged = hiredAt !== undefined && dayKey(hiredAt) !== dayKey(existing.hiredAt);
+  let breaks: EmploymentBreak[] = normalizeBreaks(existing.employmentBreaks);
+  let breaksChanged = false;
+  if (
+    data.employmentBreaks !== undefined ||
+    (breaks.length > 0 && (hiredAtChanged || dismissalDateChanged || activeChanged))
+  ) {
+    const r = checkBreaks(breaksInput, {
+      hiredAt: hiredAt !== undefined ? hiredAt : existing.hiredAt,
+      active: data.active ?? existing.active,
+      dismissedAt,
+      today: todayMoscowIso(),
+    });
+    if ('error' in r) return NextResponse.json({ error: r.error }, { status: 400 });
+    breaksChanged =
+      data.employmentBreaks !== undefined && JSON.stringify(r.breaks) !== JSON.stringify(breaks);
+    breaks = r.breaks;
+  }
   const dismissalTypeChanged =
     data.dismissalType !== undefined && data.dismissalType !== existing.dismissalType;
   const dismissalReasonChanged =
@@ -364,6 +423,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       },
     });
   }
+  if (breaksChanged) {
+    // Только даты — как у увольнения; журнал видит и лид, ему даты видны
+    audits.push({
+      action: AUDIT_ACTIONS.EMPLOYMENT_BREAKS_UPDATED,
+      details: { before: breakPairs(existing.employmentBreaks), after: breakPairs(breaks) },
+    });
+  }
   if (floorLowered || floorRemoved) {
     audits.push({
       action: floorRemoved ? 'grade_floor_removed' : 'grade_floor_lowered',
@@ -387,6 +453,27 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   let user;
   try {
     user = await prisma.$transaction(async (tx) => {
+      // Перерывы — до update: ответ читает их через include уже новыми. Не
+      // тронутые правкой строки остаются (кто и когда их завёл — прежние)
+      if (breaksChanged) {
+        const key = (b: { leftAt: Date | string; returnedAt: Date | string }) =>
+          breakPairs([b]).join('|');
+        const keep = new Set(breaks.map(key));
+        const had = new Set(existing.employmentBreaks.map(key));
+        const gone = existing.employmentBreaks.filter((b) => !keep.has(key(b))).map((b) => b.id);
+        if (gone.length) await tx.employmentBreak.deleteMany({ where: { userId, id: { in: gone } } });
+        const added = breaks.filter((b) => !had.has(key(b)));
+        if (added.length) {
+          await tx.employmentBreak.createMany({
+            data: added.map((b) => ({
+              userId,
+              leftAt: breakDate(b.leftAt),
+              returnedAt: breakDate(b.returnedAt),
+              createdById: me.id,
+            })),
+          });
+        }
+      }
       const updated = await tx.user.update({
         where: { id: userId },
         data: {
@@ -670,7 +757,15 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const pv = await loadProfessionViewer(me);
   const target = await prisma.user.findUnique({
     where: { id: userId, ...visibleUsersWhere(pv) },
-    select: { id: true, role: true, leadId: true, active: true, hiredAt: true, dismissedAt: true },
+    select: {
+      id: true,
+      role: true,
+      leadId: true,
+      active: true,
+      hiredAt: true,
+      dismissedAt: true,
+      employmentBreaks: { select: { leftAt: true, returnedAt: true } },
+    },
   });
   if (!target) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -701,9 +796,14 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   }
 
   // Деактивация сама ставит дату увольнения — сегодня по Москве, если даты
-  // нет или она осталась от прошлого трудоустройства (раньше найма). Что
-  // пишется в карточку и «Действия» — lib/deactivation, общий со сверкой с HR.
-  const { data, audits } = deactivationWrites(target, { actorId: me.id, today: todayMoscowDate() });
+  // нет или она осталась от прошлого трудоустройства (раньше найма или
+  // последнего возвращения после перерыва). Что пишется в карточку и
+  // «Действия» — lib/deactivation, общий со сверкой с HR.
+  const returnedAt = lastReturnedAt(target.employmentBreaks);
+  const { data, audits } = deactivationWrites(
+    { ...target, returnedAt: returnedAt ? breakDate(returnedAt) : null },
+    { actorId: me.id, today: todayMoscowDate() },
+  );
 
   const [updated] = await prisma.$transaction([
     prisma.user.update({ where: { id: userId }, data, include: USER_RESPONSE_INCLUDE }),

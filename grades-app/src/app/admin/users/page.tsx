@@ -16,6 +16,7 @@ import { isGradable, isGradingExempt } from '@/lib/employment';
 import { ensureNonGradingBuilds } from '@/lib/oneTimeMigrations';
 import { canViewCompensation } from '@/lib/compPermissions';
 import { canViewDismissalDate, canViewDismissalStatus } from '@/lib/dismissal';
+import { breaksForViewer } from '@/lib/employmentBreaks';
 import { plannedRaiseState } from '@/lib/compensation';
 import { rowSalary, salaryBatchEmails } from '@/lib/teamSalary';
 import { fetchHrCompensationBatch, fetchHrLogsByEmail } from '@/lib/hrSalary';
@@ -67,6 +68,8 @@ const USER_ROW_SELECT = {
   dismissedAt: true,
   dismissalType: true,
   dismissalReason: true,
+  // Перерывы в работе — для стажа; даты зрителю режет breaksForViewer
+  employmentBreaks: { select: { leftAt: true, returnedAt: true } },
   plannedRaiseSetAt: true,
   plannedRaiseAt: true,
   plannedRaiseSalary: true,
@@ -98,6 +101,7 @@ const OTHER_ROW_SELECT = {
   dismissedAt: true,
   dismissalType: true,
   dismissalReason: true,
+  employmentBreaks: { select: { leftAt: true, returnedAt: true } },
   plannedRaiseSetAt: true,
   plannedRaiseAt: true,
   plannedRaiseSalary: true,
@@ -650,6 +654,9 @@ export default async function AdminUsersPage({
         dismissalType: u.dismissalType,
         dismissalReason: u.dismissalReason,
       }),
+      // Перерывы в работе (0.87.0): длина для стажа — всем, даты — админу и
+      // лиду, как дата увольнения (lib/employmentBreaks)
+      ...breaksForViewer(u.employmentBreaks, u, me, todayIso),
       // Текущая зарплата для колонки «З/п» — админу и лиду по своим людям
       // (lib/teamSalary). Остальным поля нет вовсе — ни в данных страницы,
       // ни в RSC.
@@ -920,6 +927,7 @@ export default async function AdminUsersPage({
           dismissalType: u.dismissalType,
           dismissalReason: u.dismissalReason,
         }),
+        ...breaksForViewer(u.employmentBreaks, u, me, todayIso),
         // Уровень вручную — вместо грейда для вилки своей профессии
         ...(() => {
           const salary = rowSalary(viewer, u, hrBatch, { grade: u.manualGrade, today: todayIso });

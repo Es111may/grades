@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Avatar from '@/components/Avatar';
 import { InlineConfirm } from '@/components/ConfirmDialog';
-import { EditIcon, CloseIcon } from '@/components/icons';
+import { EditIcon, CloseIcon, PlusIcon } from '@/components/icons';
 import { formatDateShort, todayLocalIso } from '@/lib/dates';
 import { openYandexCalendarOnChange, shouldOpenYandexCalendar } from '@/lib/yandexCalendar';
 import { canSetGradingDate } from '@/lib/gradingPlan';
@@ -26,6 +26,12 @@ import {
   canEditDismissal,
   showsDismissal,
 } from '@/lib/dismissal';
+import {
+  checkBreaks,
+  lastReturnedAt,
+  sameBreaks,
+  type EmploymentBreak,
+} from '@/lib/employmentBreaks';
 
 type Build = { id: number; code: string; name: string };
 type Lead = { id: number; fullName: string };
@@ -66,7 +72,12 @@ type UserData = {
   dismissedAt?: string | null;
   dismissalType?: string | null;
   dismissalReason?: string | null;
+  /** 0.87.0 — перерывы в работе. Даты приходят только админу и лиду. */
+  employmentBreaks?: EmploymentBreak[];
 };
+
+/** Строка перерыва в форме: key — для списка, даты — как в input[type=date]. */
+type BreakRow = { key: number; leftAt: string; returnedAt: string };
 
 /**
  * Читает файл, обрезает до квадрата (центр), масштабирует до 256×256
@@ -205,9 +216,36 @@ export default function UserModal({
   const lockedCls = profileOnly ? 'disabled:opacity-50 disabled:cursor-not-allowed' : '';
 
   // Дата увольнения подставлена автоматически при выключении «Активен».
-  // Если админ передумал и включил обратно — убираем подстановку, чтобы не
-  // сохранить активному человеку случайную дату. Введённое руками не трогаем.
-  const [dismissalAutoFilled, setDismissalAutoFilled] = useState(false);
+  // Если админ передумал и включил обратно — возвращаем прежнее значение,
+  // чтобы не сохранить активному человеку случайную дату. Введённое руками
+  // не трогаем. null — подстановки не было.
+  const [dismissalAutoFilled, setDismissalAutoFilled] = useState<string | null>(null);
+
+  // 0.87.0 — перерывы в работе (lib/employmentBreaks): уходил и вернулся,
+  // стаж — без них. Как увольнение — только админу; у новой карточки нет.
+  // Даты строки — только у админа и лида: нет списка — секции нет, иначе
+  // сохранение стёрло бы перерывы, которых форма не видела.
+  const showBreaks = canDismiss && !isNew && Array.isArray(user?.employmentBreaks);
+  const initialBreaks = user?.employmentBreaks ?? [];
+  const breakKey = useRef(0);
+  const [breaks, setBreaks] = useState<BreakRow[]>(() =>
+    initialBreaks.map((b) => ({ key: breakKey.current++, leftAt: b.leftAt, returnedAt: b.returnedAt })),
+  );
+  // Пустую строку («Добавить» без дат) не считаем — половинку проверит checkBreaks
+  const filledBreaks = breaks.filter((b) => b.leftAt || b.returnedAt);
+  const breaksDirty =
+    filledBreaks.some((b) => !b.leftAt || !b.returnedAt) || !sameBreaks(initialBreaks, filledBreaks);
+  // Ошибка проверки перерывов — под ними, а не вверху формы: правят их внизу
+  const [breaksError, setBreaksError] = useState('');
+  function editBreaks(next: (prev: BreakRow[]) => BreakRow[]) {
+    setBreaks(next);
+    setBreaksError('');
+    setError('');
+  }
+  const addBreak = () => editBreaks((prev) => [...prev, { key: breakKey.current++, leftAt: '', returnedAt: '' }]);
+  const setBreak = (key: number, field: 'leftAt' | 'returnedAt', value: string) =>
+    editBreaks((prev) => prev.map((b) => (b.key === key ? { ...b, [field]: value } : b)));
+  const removeBreak = (key: number) => editBreaks((prev) => prev.filter((b) => b.key !== key));
 
   const [floorEnabled, setFloorEnabled] = useState(!!user?.gradeFloor);
   const [saving, setSaving] = useState(false);
@@ -268,12 +306,16 @@ export default function UserModal({
 
   function toggleActive() {
     const nextActive = !form.active;
-    if (!nextActive && canDismiss && !form.dismissedAt) {
+    // Дата увольнения раньше последнего возвращения — от ухода перед
+    // перерывом, старая: подставляем сегодняшнюю, как сервер (lib/userUpdate)
+    const returned = showBreaks ? lastReturnedAt(filledBreaks) : null;
+    const staleDismissal = !!form.dismissedAt && !!returned && form.dismissedAt < returned;
+    if (!nextActive && canDismiss && (!form.dismissedAt || staleDismissal)) {
+      setDismissalAutoFilled(form.dismissedAt);
       setForm((prev) => ({ ...prev, active: false, dismissedAt: todayLocalIso() }));
-      setDismissalAutoFilled(true);
-    } else if (nextActive && dismissalAutoFilled) {
-      setForm((prev) => ({ ...prev, active: true, dismissedAt: '' }));
-      setDismissalAutoFilled(false);
+    } else if (nextActive && dismissalAutoFilled !== null) {
+      setForm((prev) => ({ ...prev, active: true, dismissedAt: dismissalAutoFilled }));
+      setDismissalAutoFilled(null);
     } else {
       setForm((prev) => ({ ...prev, active: nextActive }));
     }
@@ -291,6 +333,21 @@ export default function UserModal({
     if (!form.fullName.trim() || !form.email.trim()) {
       setError('Заполни имя и email');
       return;
+    }
+
+    // Перерывы — тем же правилом, что сервер (lib/employmentBreaks), с
+    // датами карточки после правки. Не меняли — не шлём и не проверяем
+    if (showBreaks && breaksDirty && !profileOnly) {
+      const r = checkBreaks(filledBreaks, {
+        hiredAt: form.hiredAt || null,
+        active: form.active,
+        dismissedAt: form.dismissedAt || null,
+        today: todayLocalIso(),
+      });
+      if ('error' in r) {
+        setBreaksError(r.error);
+        return;
+      }
     }
 
     if (isLoweringFloor() && !confirmLower) {
@@ -347,6 +404,10 @@ export default function UserModal({
                 dismissalType: form.dismissalType || null,
                 dismissalReason: form.dismissalReason.trim() || null,
               }
+            : {}),
+          // Перерывы — списком целиком и только если поменялись (только админ)
+          ...(showBreaks && breaksDirty
+            ? { employmentBreaks: filledBreaks.map(({ leftAt, returnedAt }) => ({ leftAt, returnedAt })) }
             : {}),
         };
 
@@ -746,7 +807,7 @@ export default function UserModal({
                         value={form.dismissedAt}
                         onChange={(e) => {
                           set('dismissedAt', e.target.value);
-                          setDismissalAutoFilled(false);
+                          setDismissalAutoFilled(null);
                         }}
                       />
                     </div>
@@ -779,6 +840,75 @@ export default function UserModal({
                 )}
             </div>
           </section>
+
+          {/* 0.87.0 — перерывы в работе: уходил и вернулся. Стаж — сумма
+              периодов работы. Сохраняются вместе с карточкой */}
+          {showBreaks && (
+            <section data-comment-anchor="user-modal-breaks">
+              <div className="text-xs  text-stone mb-3">
+                Перерывы в работе
+              </div>
+              {breaks.length > 0 && (
+                <div className="space-y-2 mb-2">
+                  {breaks.map((b, i) => (
+                    <div key={b.key} className="grid grid-cols-[1fr_1fr_36px] gap-4 items-end">
+                      <div>
+                        {i === 0 && (
+                          <label htmlFor={`break-left-${b.key}`} className="block text-xs text-stone mb-1.5">
+                            Уход
+                          </label>
+                        )}
+                        <input
+                          id={`break-left-${b.key}`}
+                          type="date"
+                          className="input"
+                          aria-label={i === 0 ? undefined : 'Уход'}
+                          value={b.leftAt}
+                          onChange={(e) => setBreak(b.key, 'leftAt', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        {i === 0 && (
+                          <label htmlFor={`break-back-${b.key}`} className="block text-xs text-stone mb-1.5">
+                            Возвращение
+                          </label>
+                        )}
+                        <input
+                          id={`break-back-${b.key}`}
+                          type="date"
+                          className="input"
+                          aria-label={i === 0 ? undefined : 'Возвращение'}
+                          value={b.returnedAt}
+                          onChange={(e) => setBreak(b.key, 'returnedAt', e.target.value)}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeBreak(b.key)}
+                        aria-label="Удалить перерыв"
+                        className="w-9 h-9 rounded-pill flex items-center justify-center text-ash
+                                   hover:text-blaze hover:bg-blaze/10 transition-colors"
+                      >
+                        <CloseIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button type="button" onClick={addBreak} className="btn-ghost btn-sm -ml-3">
+                <PlusIcon className="w-3.5 h-3.5" />
+                Добавить перерыв
+              </button>
+              {breaksError && (
+                <p role="alert" className="text-xs text-blaze mt-1.5">
+                  {breaksError}
+                </p>
+              )}
+              <p className="text-[11px] text-ash mt-1.5">
+                Стаж считается без перерывов. Уход — последний рабочий день, возвращение — первый
+              </p>
+            </section>
+          )}
 
           {/* Grade floor */}
           <section className="bg-canvas border border-cloud rounded-card p-5">
