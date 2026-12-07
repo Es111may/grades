@@ -13,14 +13,16 @@ const SRC = resolve(__dirname, '../..');
 const read = (p: string) => readFileSync(join(SRC, p), 'utf8');
 
 /** Модели, чьи выборки в дизайнерских видах обязаны быть строго про дизайн. */
-const MODELS = ['user', 'assessment', 'teamMatrixCell', 'designerNote', 'skillEvidence', 'leadReview'];
+const MODELS = ['user', 'assessment', 'teamMatrixCell', 'teamMatrixHistory', 'designerNote', 'skillEvidence', 'leadReview'];
 
 const DESIGN_FILES: Record<string, readonly string[]> = {
   // «Команда»: лидерборд, канбан, 9-Box, bento, «Требует внимания»
   'app/admin/users/page.tsx': ['user', 'assessment', 'teamMatrixCell'],
   // 9-Box
   'app/api/team-matrix/route.ts': ['teamMatrixCell'],
-  'app/api/team-matrix/[userId]/route.ts': ['user', 'teamMatrixCell'],
+  'app/api/team-matrix/[userId]/route.ts': ['user', 'teamMatrixCell', 'teamMatrixHistory'],
+  // История 9-Box (07.12.2026) — положение на дату для «Экономики»
+  'lib/matrixHistoryDb.ts': ['teamMatrixCell', 'teamMatrixHistory'],
   // Перформанс
   'app/api/performance/leaderboard/route.ts': ['user'],
   'app/api/performance/tasks/route.ts': ['user'],

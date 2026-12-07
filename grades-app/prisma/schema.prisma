@@ -288,6 +288,8 @@ model User {
   auditEntries         AuditLog[]
   matrixCell           TeamMatrixCell?    @relation("UserMatrixCell")
   matrixCellsUpdated   TeamMatrixCell[]   @relation("MatrixCellUpdater")
+  // История положения в 9-Box (TeamMatrixHistory) — учёт с 07.12.2026
+  matrixHistory        TeamMatrixHistory[]
   leadReviewsAboutMe   LeadReview[]       @relation("LeadReviewTarget")
   leadReviewsIImported LeadReview[]       @relation("LeadReviewCreator")
   projects             UserProject[]
@@ -333,6 +335,30 @@ model TeamMatrixCell {
   updatedBy        User     @relation("MatrixCellUpdater", fields: [updatedById], references: [id])
 
   @@map("team_matrix_cells")
+}
+
+// ============================================================
+// ИСТОРИЯ 9-BOX (07.12.2026) — журнал положения в матрице, только
+// добавляется. TeamMatrixCell хранит лишь текущее положение, а владельцу
+// нужны зарплаты по ячейкам 9-Box на любую дату («Экономика» по годам).
+// Задним числом историю не восстановить — учёт с 07.12.2026. Пишет
+// /api/team-matrix/[userId]: строка на каждое изменение; первой — «затравка»
+// с положением до начала учёта (changedAt = updatedAt ячейки). Обе оценки
+// null — человека убрали из матрицы. Положение на дату — lib/matrixHistory.
+// Таблица только добавляется — db push.
+// ============================================================
+
+model TeamMatrixHistory {
+  id               Int      @id @default(autoincrement())
+  userId           Int
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  potentialLevel   String?  // "low" | "mid" | "high"; обе null — убран из матрицы
+  performanceLevel String?  // "low" | "mid" | "high"
+  changedAt        DateTime @default(now())
+  changedById      Int?     // без FK, как EmploymentBreak.createdById; у затравки — кто ставил ячейку
+
+  @@index([userId, changedAt])
+  @@map("team_matrix_history")
 }
 
 model DesignerNote {
