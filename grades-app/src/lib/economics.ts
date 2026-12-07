@@ -31,8 +31,15 @@
 //     последний день первого, возвращение — первый день второго). В перерыв
 //     человека нет ни в численности, ни в ФОТ; уход попадает в «Найм и
 //     уходы», возвращение — в найм; в «Куда ушли деньги» вернувшийся после
-//     1 января — ушедший со ставкой на 1 января и нанятый с нынешней, а не
-//     «повышение».
+//     1 января — ушедший со ставкой на начало года и нанятый с нынешней, а
+//     не «повышение»;
+//   • начало года — вечер 31 декабря (решение планировщика, 0.88): на начале
+//     года — кто перешёл в него из прошлого (работал 31 декабря и 1 января в
+//     одном периоде работы), со ставкой на 31 декабря. Изменение ставки с
+//     датой 1 января — уже изменение этого года (повышение с 1 января —
+//     повышение этого года); ушедший 31 декабря — уход прошлого года,
+//     нанятый или вернувшийся 1 января — найм этого. Так же — у любого окна
+//     [from; to]: база — накануне from (periodBase, carriedInto).
 // Все суммы — ₽/мес «на руки», как в HR. «Для компании» умножает интерфейс.
 //
 // Профессии (0.85.0, lib/profession). Набор считается по одной профессии:
@@ -46,7 +53,7 @@ import { bandFor, bandState, type BandState, type SalaryBand } from './salaryBan
 import { DESIGN, type OtherProfession, type Profession } from './profession';
 import { plannedRaiseState, type HrLogRow } from './compensation';
 import { DISMISSAL_TYPE_LABELS, isDismissalType, type DismissalType } from './dismissal';
-import { isNonGradingBuild } from './employment';
+import { isGradingExempt, isNonGradingBuild } from './employment';
 import { splitStint } from './employmentBreaks';
 import { GRADE_NAMES, type GradeCode } from './types';
 
@@ -75,12 +82,20 @@ export type ExitInfo = {
 export type EconPerson = {
   /** id записи HR — стабильный ключ строк. */
   key: string;
+  /** Email из Грейдов (trim, нижний регистр) — связь с данными Грейдов, например с 9-Box. */
+  email: string;
   name: string;
   avatarUrl: string | null;
   dept: EconDept | null;
   /** Уровень для «По уровням»: грейд дизайнера, стардиз, лид; null — без грейда. */
   level: EconLevel | null;
   hourly: boolean;
+  /**
+   * В контуре талантов (9-Box): дизайнер или стардиз из дизайна, не
+   * почасовщик и не билд без грейдов — как isGradable (lib/employment), но
+   * без «работает»: активность на дату — по периодам работы.
+   */
+  talent: boolean;
   stints: Stint[];
   steps: SalaryStep[];
   /** Журнала ставок в HR нет — история приближена текущей ставкой. */
@@ -340,6 +355,23 @@ export function sameStintAt(p: Pick<EconPerson, 'stints'>, a: string, b: string)
   return s != null && s === stintAt(p, b);
 }
 
+/**
+ * База окна [from; to] — день накануне from: изменение ставки с датой from
+ * уже входит в окно (повышение с 1 января — повышение этого года).
+ */
+export function periodBase(from: string): string {
+  return addDays(from, -1);
+}
+
+/**
+ * Перешёл в окно из прошлого: работал накануне from и в from — в одном
+ * периоде работы. Ушедший накануне (31 декабря) — уход прошлого периода;
+ * нанятый или вернувшийся после перерыва в from (1 января) — найм этого.
+ */
+export function carriedInto(p: Pick<EconPerson, 'stints'>, from: string): boolean {
+  return sameStintAt(p, periodBase(from), from);
+}
+
 export function inDept(p: Pick<EconPerson, 'dept'>, f: DeptFilter): boolean {
   if (f === 'all') return true;
   if (f === 'none') return p.dept == null;
@@ -470,11 +502,13 @@ export function buildEconPeople(input: {
 
     people.push({
       key: picked.id,
+      email: g.email.trim().toLowerCase(),
       name: g.fullName || `${picked.firstName} ${picked.lastName}`.trim() || g.email,
       avatarUrl: g.avatarUrl,
       dept: deptOf(g, level, picked.department),
       level,
       hourly: g.employmentType === 'hourly',
+      talent: g.profession === DESIGN && (g.role === 'designer' || g.role === 'stardiz') && !isGradingExempt(g),
       stints,
       steps: salarySteps(log, hires, picked.salary),
       noHistory: log.length === 0,
@@ -620,17 +654,29 @@ export type Snapshot = {
   paidCount: number;
 };
 
-export function snapshot(people: EconPerson[], d: string): Snapshot {
-  const act = people.filter((p) => isActiveAt(p, d));
-  const sal = act.map((p) => salaryAt(p, d));
-  const paidSal = act.map((p, i) => [p, sal[i]] as const).filter(([p, s]) => paid(p, s)).map(([, s]) => s);
+function snapshotOf(rows: Array<readonly [EconPerson, number]>): Snapshot {
+  const paidSal = rows.filter(([p, s]) => paid(p, s)).map(([, s]) => s);
   return {
-    count: act.length,
-    fot: sum(sal),
+    count: rows.length,
+    fot: sum(rows.map(([, s]) => s)),
     median: median(paidSal),
     mean: paidSal.length ? sum(paidSal) / paidSal.length : null,
     paidCount: paidSal.length,
   };
+}
+
+export function snapshot(people: EconPerson[], d: string): Snapshot {
+  return snapshotOf(people.filter((p) => isActiveAt(p, d)).map((p) => [p, salaryAt(p, d)] as const));
+}
+
+/**
+ * Начало окна [from; to] — как начало года в «Куда ушли деньги»: перешедшие
+ * в окно из прошлого (carriedInto), со ставкой накануне from. Нанятых в from
+ * здесь нет — они наймы окна.
+ */
+export function startSnapshot(people: EconPerson[], from: string): Snapshot {
+  const base = periodBase(from);
+  return snapshotOf(people.filter((p) => carriedInto(p, from)).map((p) => [p, salaryAt(p, base)] as const));
 }
 
 /** YoY показываем только у общих цифр: на маленьких группах он шумит. */
@@ -674,21 +720,25 @@ export function monthlySeries(
 }
 
 // ─── «Куда ушли деньги с 1 января» ────────────────────────────────────
+//
+// Начало — вечер 31 декабря: перешедшие в год со ставкой на 31 декабря
+// (startSnapshot). Повышение с датой 1 января — повышение этого года,
+// нанятый 1 января — найм, ушедший 31 декабря — уход прошлого года.
 
 export type Bridge = {
   start: number;
   startCount: number;
   end: number;
   endCount: number;
-  /** ГПЗП: Σ (текущая − на 1 января) по людям с ростом. */
+  /** ГПЗП: Σ (текущая − на 31 декабря прошлого года) по людям с ростом. */
   raises: number;
   raiseCount: number;
   cuts: number;
   cutCount: number;
-  /** Текущие ставки нанятых с 1 января, кто работает сейчас. */
+  /** Текущие ставки нанятых с 1 января (включительно), кто работает сейчас. */
   hires: number;
   hireCount: number;
-  /** Ставки ушедших на 1 января. */
+  /** Ставки ушедших на начало года (31 декабря прошлого). */
   leavers: number;
   leaverCount: number;
   /** Нанят и ушёл в этом году — в разложение не входит. */
@@ -706,10 +756,12 @@ export function bridge(people: EconPerson[], w: EconWindow): Bridge {
     hires: 0, hireCount: 0, leavers: 0, leaverCount: 0, inOut: 0, planned: 0, plannedCount: 0,
     growthPct: null, plannedGrowthPct: null,
   };
+  const base = periodBase(w.jan1);
   for (const p of people) {
-    const a0 = isActiveAt(p, w.jan1);
+    // На начале года — перешедшие из прошлого, со ставкой на 31 декабря
+    const a0 = carriedInto(p, w.jan1);
     const a1 = isActiveAt(p, w.today);
-    const s0 = a0 ? salaryAt(p, w.jan1) : 0;
+    const s0 = a0 ? salaryAt(p, base) : 0;
     const s1 = a1 ? salaryAt(p, w.today) : 0;
     if (a0) {
       b.start += s0;
@@ -719,9 +771,9 @@ export function bridge(people: EconPerson[], w: EconWindow): Bridge {
       b.end += s1;
       b.endCount++;
     }
-    // Вернулся после перерыва с 1 января — ушёл и нанят заново, а не «рост»:
-    // ушедший со ставкой на 1 января и нанятый с нынешней (lib/employmentBreaks)
-    if (a0 && a1 && !sameStintAt(p, w.jan1, w.today)) {
+    // Вернулся после перерыва в этом году — ушёл и нанят заново, а не «рост»:
+    // ушедший со ставкой на начало года и нанятый с нынешней (lib/employmentBreaks)
+    if (a0 && a1 && !sameStintAt(p, base, w.today)) {
       b.hires += s1;
       b.hireCount++;
       b.leavers += s0;
@@ -741,7 +793,7 @@ export function bridge(people: EconPerson[], w: EconWindow): Bridge {
     } else if (a0) {
       b.leavers += s0;
       b.leaverCount++;
-    } else if (p.stints.some((s) => s.from > w.jan1 && s.from <= w.today)) {
+    } else if (p.stints.some((s) => s.from >= w.jan1 && s.from <= w.today)) {
       b.inOut++;
     }
     if (a1 && p.planned && (p.planned.at == null || p.planned.at <= w.yearEnd)) {
@@ -762,7 +814,7 @@ export function avgRaise(b: Bridge): number | null {
   return b.raiseCount ? b.raises / b.raiseCount : null;
 }
 
-/** Ориентир роста ФОТ на год (не бюджет): к 31 декабря относительно 1 января. */
+/** Ориентир роста ФОТ на год (не бюджет): к 31 декабря относительно начала года. */
 export function guideline(b: Bridge, targetRate: number) {
   return {
     targetPct: targetRate * 100,
@@ -773,17 +825,19 @@ export function guideline(b: Bridge, targetRate: number) {
 }
 
 /**
- * Медиана у тех же людей: кто работал и на 1 января, и сейчас — без
- * перерыва между ними. Медиана всех может упасть из-за найма джунов — эта
- * цифра показывает, что было со ставками у оставшихся.
+ * Медиана у тех же людей: кто перешёл в окно [from; to] из прошлого и
+ * работает в to — без перерыва. База — ставка накануне from (повышение с
+ * 1 января — рост этого года). Медиана всех может упасть из-за найма
+ * джунов — эта цифра показывает, что было со ставками у оставшихся.
  */
 export function cohortMedianChange(people: EconPerson[], from: string, to: string): { pct: number | null; n: number } {
+  const base = periodBase(from);
   const a: number[] = [];
   const b: number[] = [];
   for (const p of people) {
-    // Вернувшийся после перерыва — не «те же люди»: его ставка — новый найм
-    if (!sameStintAt(p, from, to)) continue;
-    const s0 = salaryAt(p, from);
+    // Вернувшийся после перерыва и нанятый в from — не «те же люди»: их ставка — новый найм
+    if (!sameStintAt(p, base, to)) continue;
+    const s0 = salaryAt(p, base);
     const s1 = salaryAt(p, to);
     if (!paid(p, s0) || !paid(p, s1)) continue;
     a.push(s0);
@@ -818,7 +872,10 @@ export type LevelRowKey = EconLevel | 'none' | 'hourly';
 export type LevelPerson = {
   p: EconPerson;
   salary: number;
-  /** Ставка на 1 января; null — нанят позже (или вернулся после перерыва). */
+  /**
+   * Ставка на начало года — на 31 декабря прошлого; null — нанят в этом
+   * году (и 1 января) или вернулся после перерыва.
+   */
   jan1: number | null;
   state: BandState | null;
   planned: EconPerson['planned'];
@@ -834,16 +891,17 @@ export type LevelRow = {
   small: boolean;
   above: number;
   below: number;
-  /** ССЗП уровня: средняя стартовая ставка нанятых с 1 января (и уже ушедших). */
+  /** ССЗП уровня: средняя стартовая ставка нанятых с 1 января включительно (и уже ушедших). */
   hire: { count: number; avg: number } | null;
 };
 
-/** Стартовая ставка периодов, начатых в окне (from, to]. */
+/** Стартовая ставка периодов, начатых в окне [from; to] — нанятый 1 января тоже найм года. */
 function hireSalaries(p: EconPerson, from: string, to: string): number[] {
-  return p.stints.filter((s) => s.from > from && s.from <= to).map((s) => salaryAt(p, s.from)).filter((v) => v > 0);
+  return p.stints.filter((s) => s.from >= from && s.from <= to).map((s) => salaryAt(p, s.from)).filter((v) => v > 0);
 }
 
 export function levelRows(people: EconPerson[], w: EconWindow, profession: Profession = DESIGN): LevelRow[] {
+  const base = periodBase(w.jan1);
   const groups: Array<{ key: LevelRowKey; label: string; level: EconLevel | null; match: (p: EconPerson) => boolean }> = [
     ...LEVEL_ORDER.map((l) => ({ key: l, label: LEVEL_LABEL[l], level: l, match: (p: EconPerson) => !p.hourly && p.level === l })),
     // У людей не из дизайна грейдов нет — уровень вручную, и «без уровня»
@@ -866,8 +924,8 @@ export function levelRows(people: EconPerson[], w: EconWindow, profession: Profe
         return {
           p,
           salary,
-          // Вернулся после перерыва с 1 января — «Найм <дата>», как новый
-          jan1: sameStintAt(p, w.jan1, w.today) ? salaryAt(p, w.jan1) : null,
+          // Нанят или вернулся после перерыва в этом году — «Найм <дата>», как новый
+          jan1: sameStintAt(p, base, w.today) ? salaryAt(p, base) : null,
           state: band && salary > 0 ? bandState(salary, band) : null,
           planned: p.planned,
         };
@@ -898,7 +956,7 @@ export function bandSummary(rows: LevelRow[]): { banded: number; above: number }
   return { banded: banded.length, above: banded.filter((x) => x.state === 'above').length };
 }
 
-/** ССЗП — средняя стартовая ставка всех нанятых с 1 января. */
+/** ССЗП — средняя стартовая ставка всех нанятых с 1 января включительно. */
 export function avgHireSalary(people: EconPerson[], w: EconWindow): { count: number; avg: number } | null {
   const xs = people.filter((p) => !p.hourly).flatMap((p) => hireSalaries(p, w.jan1, w.today));
   return xs.length ? { count: xs.length, avg: sum(xs) / xs.length } : null;

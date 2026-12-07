@@ -4,6 +4,12 @@
 // по инициатору и восемь причин HR (раскрываются в людей). «Все причины» —
 // полный список подкатегорий. Причины видит только админ (вся страница —
 // только админу, проверка на сервере).
+//
+// Год (0.88.0): у идущего года окно — 12 месяцев по сегодня (отток сравним с
+// оттоком компании за те же 12 месяцев), под числами — «С 1 января — N». У
+// закончившегося окно и есть календарный год: заголовок «за 2025 год», под
+// числами — прошлый год («В 2025 — N»), если он есть в учёте; у первого года
+// учёта подписи нет.
 
 import { useId, useState } from 'react';
 import Avatar from '@/components/Avatar';
@@ -18,6 +24,7 @@ import {
   type ExitRow,
 } from '@/lib/economics';
 import { DEPT_LABEL, Info, InitiatorChip, Rate, SheetTerm } from './ui';
+import type { PeriodWords } from './period';
 
 function LeaverRow({ x, showInitiator }: { x: ExitRow; showInitiator: boolean }) {
   const p = x.p;
@@ -47,13 +54,19 @@ export default function ChurnCard({
   ytd,
   hireAvg,
   windowLabel,
+  words,
+  prevYear = null,
 }: {
   c: Churn;
   companyTurnoverPct: number | null;
   ytd: { hires: number; exits: number };
   hireAvg: { count: number; avg: number } | null;
   windowLabel: string;
+  words: PeriodWords;
+  /** Закончившийся год: наймы и уходы за прошлый год; null — его нет в учёте. */
+  prevYear?: { year: number; hires: number; exits: number } | null;
 }) {
+  const live = words.live;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [all, setAll] = useState(false);
   const baseId = useId();
@@ -70,28 +83,33 @@ export default function ChurnCard({
     {
       label: 'Наймы',
       value: String(c.hires),
-      caption: `С 1 января — ${ytd.hires}`,
+      caption: live ? `С 1 января — ${ytd.hires}` : prevYear ? `В ${prevYear.year} — ${prevYear.hires}` : null,
       info: hireAvg ? (
         <>
-          Средняя стартовая ставка нанятых с 1 января — <Rate rub={hireAvg.avg} /> тыс., по {hireAvg.count}{' '}
+          Средняя стартовая ставка нанятых {words.span} — <Rate rub={hireAvg.avg} /> тыс., по {hireAvg.count}{' '}
           {plural(hireAvg.count, ['найму', 'наймам', 'наймам'])}.
           <SheetTerm term="ССЗП" />
         </>
       ) : null,
     },
-    { label: 'Уходы', value: String(c.exits), caption: `С 1 января — ${ytd.exits}`, info: null },
+    {
+      label: 'Уходы',
+      value: String(c.exits),
+      caption: live ? `С 1 января — ${ytd.exits}` : prevYear ? `В ${prevYear.year} — ${prevYear.exits}` : null,
+      info: null,
+    },
     {
       label: 'Отток',
       value: c.turnoverPct == null ? '—' : `${Math.round(c.turnoverPct)}%`,
       caption: companyTurnoverPct == null ? 'Компания — нет данных' : `Компания — ${Math.round(companyTurnoverPct)}%`,
-      info: 'Уходы за 12 месяцев к средней численности за те же месяцы. Компания — по статистике HR-портала.',
+      info: `Уходы ${live ? 'за 12 месяцев' : `за ${words.year} год`} к средней численности за те же месяцы. Компания — по статистике HR-портала.`,
     },
   ];
 
   return (
     <section data-comment-anchor="economics-churn" className="card p-5 min-w-0 animate-fade-up" style={{ animationDelay: '420ms' }}>
       <div className="flex items-baseline justify-between gap-4">
-        <h3 className="text-base font-medium text-balance">Найм и уходы за 12 мес</h3>
+        <h3 className="text-base font-medium text-balance">Найм и уходы {live ? 'за 12 мес' : `за ${words.year} год`}</h3>
         <span className="text-[11px] text-ash whitespace-nowrap tabular-nums">{windowLabel}</span>
       </div>
 
@@ -106,10 +124,12 @@ export default function ChurnCard({
             <div className="font-display text-[28px] leading-none font-medium tracking-tight mt-2.5 tabular-nums">
               {s.value}
             </div>
-            <div className="text-[11px] text-stone mt-1.5 flex items-center gap-1.5 tabular-nums">
-              {i === 2 && over && <span className="w-1.5 h-1.5 rounded-full bg-sunset shrink-0" aria-hidden />}
-              <span className="truncate">{s.caption}</span>
-            </div>
+            {s.caption != null && (
+              <div className="text-[11px] text-stone mt-1.5 flex items-center gap-1.5 tabular-nums">
+                {i === 2 && over && <span className="w-1.5 h-1.5 rounded-full bg-sunset shrink-0" aria-hidden />}
+                <span className="truncate">{s.caption}</span>
+              </div>
+            )}
           </div>
         ))}
       </div>

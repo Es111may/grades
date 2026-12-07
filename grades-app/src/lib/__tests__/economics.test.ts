@@ -37,6 +37,7 @@ import {
   salaryAt,
   salarySteps,
   sameStintAt,
+  startSnapshot,
   stintAt,
   showYoY,
   snapshot,
@@ -58,13 +59,16 @@ const W = econWindow(TODAY);
 
 function person(over: Partial<EconPerson> & { salary?: number; hired?: string; left?: string | null }): EconPerson {
   const { salary = 100 * K, hired = '2024-03-01', left = null, ...rest } = over;
+  const key = rest.key ?? Math.random().toString(36).slice(2);
   return {
-    key: rest.key ?? Math.random().toString(36).slice(2),
+    key,
+    email: `${key}@ida.test`,
     name: rest.name ?? 'Тест Тестов',
     avatarUrl: null,
     dept: 'navigator',
     level: 'middle',
     hourly: false,
+    talent: true,
     stints: [{ from: hired, to: left }],
     steps: [{ date: '1970-01-01', salary }],
     noHistory: false,
@@ -382,6 +386,28 @@ describe('контур — как в Грейдах', () => {
     const byKey = Object.fromEntries(people.map((p) => [p.key, p]));
     expect(byKey.p1.planned).toEqual({ at: '2026-11-01', salary: 112 * K });
     expect(byKey.p2.planned).toBeNull();
+  });
+
+  it('email из Грейдов (нижний регистр) и контур талантов: дизайнер и стардиз, без почасовщиков, лидов и билда без грейдов', () => {
+    const { people } = build(
+      [
+        emp({ id: 'd', email: 'd@ida.test' }),
+        emp({ id: 's', email: 's@ida.test' }),
+        emp({ id: 'l', email: 'l@ida.test' }),
+        emp({ id: 'h', email: 'h@ida.test' }),
+        emp({ id: 'c', email: 'c@ida.test' }),
+      ],
+      [
+        overlay({ email: '  D@Ida.Test ' }),
+        overlay({ email: 's@ida.test', role: 'stardiz', grade: null }),
+        overlay({ email: 'l@ida.test', role: 'lead', grade: null }),
+        overlay({ email: 'h@ida.test', employmentType: 'hourly' }),
+        overlay({ email: 'c@ida.test', buildCode: 'communications' }),
+      ],
+    );
+    const byKey = Object.fromEntries(people.map((p) => [p.key, p]));
+    expect(byKey.d.email).toBe('d@ida.test');
+    expect(Object.fromEntries(people.map((p) => [p.key, p.talent]))).toEqual({ d: true, s: true, l: false, h: false, c: false });
   });
 
   it('причина ухода — из HR по email; в HR ещё работает — только тип и текст из Грейдов', () => {
@@ -986,6 +1012,85 @@ describe('перерывы в работе — уход и новый найм',
       const c = churn([p], [], W, monthlySeries([p], EMPTY_COMPANY, TODAY));
       expect([c.hires, c.exits]).toEqual([0, 0]);
     });
+  });
+});
+
+// ─── 1 января — повышение этого года ──────────────────────────────────
+//
+// Начало года — вечер 31 декабря: на начале — перешедшие в год из прошлого
+// со ставкой на 31 декабря. Изменение ставки с датой 1 января — изменение
+// этого года; ушедший 31 декабря — уход прошлого; нанятый или вернувшийся
+// 1 января — найм этого.
+
+describe('1 января — повышение этого года, нанятый 1 января — найм', () => {
+  const people = [
+    person({ key: 'raise', steps: steps(['1970-01-01', 100], ['2026-01-01', 110]) }),
+    person({ key: 'hire', hired: '2026-01-01', salary: 90 * K }),
+    person({ key: 'leftDec31', hired: '2020-01-01', left: '2025-12-31', salary: 120 * K }),
+    // Ушёл 31 декабря, вернулся 1 января с новой ставкой — уход прошлого года и найм этого
+    person({
+      key: 'back',
+      stints: [
+        { from: '2021-01-01', to: '2025-12-31' },
+        { from: '2026-01-01', to: null },
+      ],
+      steps: steps(['1970-01-01', 100], ['2026-01-01', 105]),
+    }),
+    person({ key: 'inout', hired: '2026-01-01', left: '2026-05-31', salary: 70 * K }),
+    // Последний день — 1 января: был на начале года, ушёл в этом году — со ставкой на 31 декабря
+    person({ key: 'leftJan1', hired: '2020-01-01', left: '2026-01-01', steps: steps(['1970-01-01', 130], ['2026-01-01', 140]) }),
+    person({ key: 'stay', salary: 80 * K }),
+  ];
+  const b = bridge(people, W);
+
+  it('«Куда ушли деньги»: старт — по ставкам на 31 декабря, повышение 1 января — в повышениях', () => {
+    expect(b).toMatchObject({
+      start: (100 + 130 + 80) * K,
+      startCount: 3,
+      end: (110 + 90 + 105 + 80) * K,
+      endCount: 4,
+      raises: 10 * K,
+      raiseCount: 1,
+      hires: (90 + 105) * K,
+      hireCount: 2,
+      leavers: 130 * K,
+      leaverCount: 1,
+      inOut: 1,
+    });
+    expect(b.start + b.raises + b.cuts + b.hires - b.leavers).toBe(b.end);
+    expect(b.startCount + b.hireCount - b.leaverCount).toBe(b.endCount);
+  });
+
+  it('начало года — перешедшие из прошлого; нанятые и вернувшиеся 1 января — не в нём', () => {
+    const s = startSnapshot(people, W.jan1);
+    expect([s.count, s.fot]).toEqual([3, b.start]);
+    // Срез «работают 1 января» — по-прежнему с ними
+    expect(snapshot(people, W.jan1).count).toBe(6);
+  });
+
+  it('медиана у тех же людей и «С 1 января» в уровнях — от ставки на 31 декабря', () => {
+    const c = cohortMedianChange(people, W.jan1, TODAY);
+    expect(c.n).toBe(2);
+    expect(c.pct).toBeCloseTo((95 / 90 - 1) * 100, 6);
+    const row = levelRows(people, W).find((r) => r.key === 'middle')!;
+    const jan1 = Object.fromEntries(row.people.map((x) => [x.p.key, x.jan1]));
+    expect(jan1).toEqual({ raise: 100 * K, hire: null, back: null, stay: 80 * K });
+    // ССЗП — с нанятыми 1 января (и вернувшимся 1 января)
+    expect(row.hire).toEqual({ count: 3, avg: ((90 + 105 + 70) * K) / 3 });
+    expect(avgHireSalary(people, W)).toEqual({ count: 3, avg: ((90 + 105 + 70) * K) / 3 });
+  });
+
+  it('первый год трекинга: база — 31.12.2024, повышение 1 января 2025 — повышение 2025-го', () => {
+    const w = econWindow('2025-06-01');
+    const x = bridge(
+      [
+        person({ key: 'r', steps: steps(['1970-01-01', 100], ['2025-01-01', 112]) }),
+        person({ key: 'l', hired: '2019-05-01', left: '2025-01-01', salary: 90 * K }),
+      ],
+      w,
+    );
+    expect(x).toMatchObject({ start: 190 * K, startCount: 2, raises: 12 * K, raiseCount: 1, leavers: 90 * K, end: 112 * K });
+    expect(x.start + x.raises + x.cuts + x.hires - x.leavers).toBe(x.end);
   });
 });
 

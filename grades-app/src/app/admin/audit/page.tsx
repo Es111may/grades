@@ -13,8 +13,9 @@ import AuditView from './AuditView';
  * /admin/audit — таблица событий аудит-лога.
  *
  * Доступ:
- *   - admin: видит все события, кроме записей о людях не из дизайна —
- *            их видит только владелец (lib/profession)
+ *   - admin: видит все события, кроме записей о людях не из дизайна и
+ *            правки настроек «Экономики» — их видит только владелец
+ *            (lib/profession, lib/auditVisibility)
  *   - lead:  видит события, где он сам actor, ИЛИ target — его подопечный
  *            (target=user, leadId/stardizId === me.id); деньги (плановый
  *            пересмотр, премии) — только про тех, чьи деньги ему можно
@@ -48,12 +49,15 @@ export default async function AdminAuditPage() {
   const PAGE_SIZE = 50;
 
   // Люди не из дизайна — только владельцу (lib/profession): у остальных, у
-  // админов тоже, записей о них нет
-  const hidden = await hiddenPersonIds(await loadProfessionViewer(me));
+  // админов тоже, записей о них нет. Правка настроек «Экономики» — тоже
+  // только владельцу (решение владельца 07.12.2026)
+  const pv = await loadProfessionViewer(me);
+  const hidden = await hiddenPersonIds(pv);
+  const visibilityViewer = { ...viewer, seesAllProfessions: pv.seesAllProfessions };
 
   const where =
     me.role === 'admin'
-      ? auditVisibilityWhere(viewer, [], hidden)
+      ? auditVisibilityWhere(visibilityViewer, [], hidden)
       : {
           AND: [
             {
@@ -64,7 +68,7 @@ export default async function AdminAuditPage() {
                   : []),
               ],
             },
-            auditVisibilityWhere(viewer, compViewableIds, hidden),
+            auditVisibilityWhere(visibilityViewer, compViewableIds, hidden),
           ],
         };
 

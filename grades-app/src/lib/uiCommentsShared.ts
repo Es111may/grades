@@ -255,18 +255,36 @@ const PERSON_ID_PARAMS: readonly string[] = [PERSON_PARAM, 'id', 'userId'];
  */
 export const UI_COMMENT_OWNER_ONLY_PAGES: readonly string[] = ['/admin/audit'];
 
+/**
+ * Страницы целиком только владельца: «Экономика» (решение владельца
+ * 07.12.2026). Любой тред на них — только владельцу: по пути (и старые,
+ * созданные до правила другими админами) и пометкой ownerOnly у нового.
+ * Страница — вместе с её параметрами и подстраницами (/admin/economics/…).
+ * Новая такая страница — сюда.
+ */
+export const UI_COMMENT_OWNER_PAGES: readonly string[] = ['/admin/economics'];
+
+function isOwnerPage(pathname: string): boolean {
+  return UI_COMMENT_OWNER_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 type ProfessionsViewer = { seesAllProfessions: boolean };
 
-/** Помечать ли новый тред «только владелец»: владелец сам и страница из списка. */
+/**
+ * Помечать ли новый тред «только владелец»: владелец сам и страница из
+ * списка — UI_COMMENT_OWNER_ONLY_PAGES или UI_COMMENT_OWNER_PAGES.
+ */
 export function uiCommentOwnerOnly(path: string, viewer: ProfessionsViewer): boolean {
-  return viewer.seesAllProfessions && UI_COMMENT_OWNER_ONLY_PAGES.includes(splitPath(path).pathname);
+  const { pathname } = splitPath(path);
+  return viewer.seesAllProfessions && (UI_COMMENT_OWNER_ONLY_PAGES.includes(pathname) || isOwnerPage(pathname));
 }
 
 /**
  * Виден ли тред зрителю с точки зрения профессий (lib/profession): кто не
- * видит всех — тому не видны треды «только владелец», треды на вкладке
- * профессии (?prof=) и про скрытых людей (id человека в параметрах места).
- * Права ролей — отдельно (canUseUiComments).
+ * видит всех — тому не видны треды «только владелец», треды на страницах
+ * владельца («Экономика»), на вкладке профессии (?prof=) и про скрытых
+ * людей (id человека в параметрах места). Права ролей — отдельно
+ * (canUseUiComments).
  */
 export function uiCommentVisible(
   row: { path: string; ownerOnly?: boolean | null },
@@ -285,7 +303,9 @@ export function uiCommentPathVisible(
   hiddenPersonIds: readonly number[],
 ): boolean {
   if (viewer.seesAllProfessions) return true;
-  for (const [key, value] of splitPath(path).params) {
+  const { pathname, params } = splitPath(path);
+  if (isOwnerPage(pathname)) return false;
+  for (const [key, value] of params) {
     if (key === PROFESSION_PARAM) return false;
     if (PERSON_ID_PARAMS.includes(key) && hiddenPersonIds.includes(Number(value))) return false;
   }
@@ -295,8 +315,10 @@ export function uiCommentPathVisible(
 /**
  * То же правило условием Prisma — чтобы скрытые треды отсекались до take,
  * а не после. Пути в БД нормализованы (параметр человека — последним,
- * normalizeUiCommentPath), поэтому id человека — по окончанию пути; старые
- * ненормализованные пути добивает uiCommentVisible после выборки.
+ * normalizeUiCommentPath), поэтому id человека — по окончанию пути, а
+ * страница владельца — сама, с «?» или «/» после неё; старые
+ * ненормализованные пути (с «#», пробелами) добивает uiCommentVisible после
+ * выборки.
  */
 export function uiCommentVisibilityWhere(
   viewer: ProfessionsViewer,
@@ -306,6 +328,11 @@ export function uiCommentVisibilityWhere(
   return {
     ownerOnly: false,
     NOT: [
+      ...UI_COMMENT_OWNER_PAGES.flatMap((p) => [
+        { path: p },
+        { path: { startsWith: `${p}?` } },
+        { path: { startsWith: `${p}/` } },
+      ]),
       { path: { contains: `${PROFESSION_PARAM}=` } },
       ...hiddenPersonIds.flatMap((id) => PERSON_ID_PARAMS.map((k) => ({ path: { endsWith: `${k}=${id}` } }))),
     ],

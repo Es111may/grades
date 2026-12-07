@@ -100,11 +100,39 @@ export function DeptChip({ dept }: { dept: EconDept | null }) {
   return <BuildChip code={dept} name={DEPT_LABEL[dept]} dot={dept === 'leads' ? NEUTRAL_DOT : undefined} />;
 }
 
-export function LevelName({ level, label }: { level: EconLevel | null; label: string }) {
+/** Уровень: название и звёздочка стардиза. size 'xs' — в хинтах и списках людей (12 px). */
+export function LevelName({ level, label, size = 'sm' }: { level: EconLevel | null; label: string; size?: 'sm' | 'xs' }) {
+  const xs = size === 'xs';
   return (
-    <span className="inline-flex items-center gap-1.5 font-display text-sm font-medium tracking-tight whitespace-nowrap">
-      {level === 'stardiz' && <StarIcon className="w-3.5 h-3.5 shrink-0 text-violet" />}
+    <span
+      className={`inline-flex items-center font-display font-medium tracking-tight whitespace-nowrap ${
+        xs ? 'gap-1 text-xs' : 'gap-1.5 text-sm'
+      }`}
+    >
+      {level === 'stardiz' && <StarIcon className={`${xs ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0 text-violet`} />}
       {label}
+    </span>
+  );
+}
+
+// ─── Оценка: хорошо · тревожно · нейтрально ───────────────────────────
+
+export type Tone = 'good' | 'bad' | 'neutral';
+
+/**
+ * Цвета оценки — те же, что уже на странице: хорошо — emerald (рост в
+ * «Куда ушли деньги», «в вилке»), тревожно — sunset (отток выше компании в
+ * «Найме и уходах»), нейтрально — без цвета.
+ */
+const TONE_DOT: Record<Tone, string> = { good: 'bg-emerald', bad: 'bg-sunset', neutral: 'bg-stone/50' };
+export const TONE_TEXT: Record<Tone, string> = { good: 'text-emerald', bad: 'text-sunset', neutral: 'text-ink' };
+const TONE_WORD: Record<Tone, string> = { good: 'Хороший знак', bad: 'Тревожный знак', neutral: 'Без оценки' };
+
+/** Точка-маркер оценки; для скринридера — словом. */
+export function ToneDot({ tone, className = '' }: { tone: Tone; className?: string }) {
+  return (
+    <span className={`w-2 h-2 rounded-full shrink-0 ${TONE_DOT[tone]} ${className}`}>
+      <span className="sr-only">{TONE_WORD[tone]}</span>
     </span>
   );
 }

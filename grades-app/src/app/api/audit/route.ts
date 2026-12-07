@@ -15,8 +15,9 @@
  *                              (для «загрузить ещё», т.к. сортировка desc)
  *
  * Права:
- *   - admin — видит всё, кроме записей о людях не из дизайна — их видит
- *             только владелец (lib/profession)
+ *   - admin — видит всё, кроме записей о людях не из дизайна и правки
+ *             настроек «Экономики» — их видит только владелец
+ *             (lib/profession, lib/auditVisibility)
  *   - lead  — только actorId=me ИЛИ target=user из его подопечных; деньги
  *             (плановый пересмотр, премии) — только про тех, чьи деньги ему
  *             можно видеть (lib/auditVisibility)
@@ -103,9 +104,15 @@ export async function GET(req: NextRequest) {
 
   // Деньги и увольнение — поверх скоупа, условием в запросе, а не фильтром
   // после выборки: иначе «Загрузить ещё» решило бы, что событий больше нет.
-  // Люди не из дизайна — только владельцу (lib/profession)
-  const hidden = await hiddenPersonIds(await loadProfessionViewer(me));
-  const visibilityFilter = auditVisibilityWhere(viewer, compViewableIds, hidden);
+  // Люди не из дизайна и правка настроек «Экономики» — только владельцу
+  // (lib/profession; решение владельца 07.12.2026)
+  const pv = await loadProfessionViewer(me);
+  const hidden = await hiddenPersonIds(pv);
+  const visibilityFilter = auditVisibilityWhere(
+    { ...viewer, seesAllProfessions: pv.seesAllProfessions },
+    compViewableIds,
+    hidden,
+  );
 
   const where = {
     AND: [scopeFilter, userFilter, visibilityFilter].filter((x) => Object.keys(x).length > 0),

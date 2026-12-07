@@ -2,7 +2,9 @@
 
 // «По уровням»: вилка, численность, медиана, ставки точками на общей шкале
 // (язык BandMeter из поп-апа), выше/ниже вилки, средняя ставка найма (ССЗП).
-// Строка раскрывается в список людей уровня.
+// Строка раскрывается в список людей уровня. Ставки — на конец выбранного
+// периода; у закончившегося года колонки «Пересмотр» нет — план бывает только
+// у идущего года (0.88.0).
 
 import { Fragment, useId, useState } from 'react';
 import Tooltip from '@/components/Tooltip';
@@ -117,14 +119,18 @@ function BandChip({ x, band }: { x: LevelPerson; band: LevelRow['band'] }) {
 
 const PEOPLE_COLS =
   'grid grid-cols-[minmax(0,1.3fr)_112px_88px_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)] gap-4';
+/** Без «Пересмотра» — у закончившегося года. */
+const PEOPLE_COLS_NO_PLAN = 'grid grid-cols-[minmax(0,1.3fr)_112px_88px_minmax(0,1.4fr)_minmax(0,1.1fr)] gap-4';
 
-function LevelPeople({ row }: { row: LevelRow }) {
+function LevelPeople({ row, showPlanned }: { row: LevelRow; showPlanned: boolean }) {
+  const cols = showPlanned ? PEOPLE_COLS : PEOPLE_COLS_NO_PLAN;
+  const heads = ['Имя', 'Отдел', 'Ставка, тыс.', 'С 1 января', 'Вилка', ...(showPlanned ? ['Пересмотр'] : [])];
   return (
     // Подложка r-12 внутри отступа 16 px от края карточки (r-22) — радиусы концентричны
     <div className="px-4 pb-4 pt-1">
       <div className="rounded-[12px] bg-canvas px-4 py-3">
-        <div className={`${PEOPLE_COLS} pb-2 border-b border-cloud/70`}>
-          {['Имя', 'Отдел', 'Ставка, тыс.', 'С 1 января', 'Вилка', 'Пересмотр'].map((h) => (
+        <div className={`${cols} pb-2 border-b border-cloud/70`}>
+          {heads.map((h) => (
             <span key={h} className="label-mono text-ash">
               {h}
             </span>
@@ -134,7 +140,7 @@ function LevelPeople({ row }: { row: LevelRow }) {
           const pct = x.jan1 != null ? pctDelta(x.jan1, x.salary) : null;
           const hiredAt = x.p.stints[x.p.stints.length - 1]?.from;
           return (
-            <div key={x.p.key} className={`${PEOPLE_COLS} items-center py-2 text-[13px]`}>
+            <div key={x.p.key} className={`${cols} items-center py-2 text-[13px]`}>
               <span className="flex items-center gap-2.5 min-w-0">
                 <Avatar name={x.p.name} avatarUrl={x.p.avatarUrl} size={28} />
                 <span className="font-medium truncate">{x.p.name}</span>
@@ -160,6 +166,7 @@ function LevelPeople({ row }: { row: LevelRow }) {
               <span>
                 <BandChip x={x} band={row.band} />
               </span>
+              {showPlanned && (
               <span className="text-stone whitespace-nowrap tabular-nums">
                 {x.planned ? (
                   <>
@@ -172,6 +179,7 @@ function LevelPeople({ row }: { row: LevelRow }) {
                   <span className="text-ash">—</span>
                 )}
               </span>
+              )}
             </div>
           );
         })}
@@ -184,11 +192,14 @@ export default function LevelsTable({
   rows,
   ceiling,
   profession = 'design',
+  showPlanned = true,
 }: {
   rows: LevelRow[];
   ceiling: number | null;
   /** Профессия набора: у людей не из дизайна уровень — ручной. */
   profession?: Profession;
+  /** Колонка «Пересмотр» в списке людей — только у идущего года. */
+  showPlanned?: boolean;
 }) {
   const k = useK();
   // Вилок у профессии нет (lib/salaryBands) — легенда без них, ставки как
@@ -384,7 +395,7 @@ export default function LevelsTable({
                 <tr className={isOpen ? 'bg-canvas/40' : ''}>
                   <td colSpan={8} className="p-0">
                     <Collapse open={isOpen} id={id}>
-                      <LevelPeople row={r} />
+                      <LevelPeople row={r} showPlanned={showPlanned} />
                     </Collapse>
                   </td>
                 </tr>

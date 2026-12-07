@@ -10,6 +10,14 @@
  * Суммы — «на руки», как в HR; «Для компании» умножает их на 1 + налоговую
  * нагрузку из настроек. Выбор режима — в localStorage. Каждая сумма — через
  * Money: кнопка-глаз в шапке прячет рубли, проценты и численность остаются.
+ *
+ * Год (0.88.0): переключатель «2025 · 2026» после вкладок профессий, выбор —
+ * в адресе (?year=, текущий — без параметра). Все блоки считаются за период
+ * года (lib/economicsYear → yearPeriod): окно econWindow(конец периода) — 1
+ * января года, конец периода (31 декабря или сегодня) и тот же день годом
+ * раньше. Сверху — «Итоги года» и «Год к году» (сравнение с тем же периодом
+ * прошлого года; у 2025 его нет — учёт с 2025-го), у дизайна — «Зарплаты по
+ * 9-box» на конец периода. Смена года фильтр отдела не сбрасывает.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -43,11 +51,24 @@ import {
   showYoY,
   snapshot,
   taxMultiplier,
+  TRACK_SINCE,
   type DeptFilter,
   type EconDept,
   type EconomicsDataset,
   type MoneyMode,
 } from '@/lib/economics';
+import {
+  nineBoxSalary,
+  normalizeEmail,
+  periodMetrics,
+  yearInsights,
+  yearOptions,
+  yearPeriod,
+  yoyRows,
+  type Level3,
+} from '@/lib/economicsYear';
+import { resolvePlacements, type CurrentCell, type HistoryRow } from '@/lib/matrixHistory';
+import { withYearParam } from '@/lib/yearParam';
 import type { EconomicsSettings } from '@/lib/settings';
 import {
   PROFESSIONS,
@@ -57,6 +78,10 @@ import {
   type Profession,
 } from '@/lib/profession';
 import { DEPT_LABEL, KContext } from './ui';
+import { periodColumnLabel, periodWords, summarySubtitle } from './period';
+import YearSummary from './YearSummary';
+import YoyTable from './YoyTable';
+import NineBoxCard from './NineBoxCard';
 import Bento from './Bento';
 import MoneyBridge from './MoneyBridge';
 import LevelsTable from './LevelsTable';
@@ -76,6 +101,25 @@ const HR_ONLY_POSITIONS: Record<Profession, string> = {
   analytics: 'позициях аналитики',
   research: 'позициях исследователей',
 };
+
+/**
+ * Данные для «Зарплат по 9-box» (только дизайн): история и текущие ячейки
+ * 9-Box (lib/matrixHistoryDb) и email этих людей — по нему положение
+ * сводится с людьми «Экономики».
+ */
+export type NineBoxData = {
+  history: HistoryRow[];
+  current: CurrentCell[];
+  /** userId → email из Грейдов. */
+  emails: Record<number, string>;
+};
+
+/** Год — в адрес (?year=; текущий — без параметра), как вкладка профессии. */
+function writeYearParam(year: number, currentYear: number) {
+  const href = withYearParam(window.location.href, year, currentYear);
+  if (href === window.location.pathname + window.location.search + window.location.hash) return;
+  window.history.replaceState(null, '', href);
+}
 
 /** Вкладка профессии — в адрес (?prof=), без перехода и без перерисовки сервером. */
 function writeProfessionParam(p: Profession) {
@@ -103,6 +147,9 @@ function writeMode(m: MoneyMode) {
 export default function EconomicsView({
   datasets,
   initialProfession = 'design',
+  today,
+  initialYear,
+  nineBox = null,
   initialSettings,
   asOfLabel,
   stale,
@@ -116,6 +163,12 @@ export default function EconomicsView({
   datasets: Partial<Record<Profession, EconomicsDataset | null>>;
   /** Вкладка из адреса (?prof=) — сервер уже проверил, что она доступна. */
   initialProfession?: Profession;
+  /** Сегодня по Москве (YYYY-MM-DD) — годы переключателя и конец текущего года. */
+  today: string;
+  /** Год из адреса (?year=) — сервер уже проверил; иначе текущий. */
+  initialYear: number;
+  /** Положение в 9-Box людей дизайна; null — нет дизайна или не прочиталось. */
+  nineBox?: NineBoxData | null;
   initialSettings: EconomicsSettings;
   /** «01.10.2026, 09:40» — когда пришли данные HR. */
   asOfLabel: string | null;
@@ -160,12 +213,39 @@ export default function EconomicsView({
     gearRef.current?.focus();
   }, []);
 
-  const today = dataset?.today ?? '';
-  const w = useMemo(() => (today ? econWindow(today) : null), [today]);
+  // Год: период — с 1 января по 31 декабря, у текущего — по сегодня
+  const currentYear = Number(today.slice(0, 4));
+  const years = useMemo(() => yearOptions(today), [today]);
+  const [year, setYearState] = useState(initialYear);
+  const period = useMemo(() => yearPeriod(year, today), [year, today]);
+  const words = useMemo(() => periodWords(period), [period]);
+  // Адрес — как выбрал сервер: недопустимый ?year= уходит из адреса
+  useEffect(() => writeYearParam(initialYear, currentYear), [initialYear, currentYear]);
+  function setYear(y: number) {
+    setYearState(y);
+    writeYearParam(y, currentYear);
+  }
+  // Окно блоков — как раньше от «сегодня», только «сегодня» — конец периода
+  const w = useMemo(() => econWindow(period.to), [period.to]);
+  // Строки «Год к году» под наведённым выводом «Итогов» — подсветка
+  const [highlight, setHighlight] = useState<string[] | null>(null);
+
+  // Положение в 9-Box на конец периода → по email людей «Экономики»
+  const placements = useMemo(() => {
+    if (!nineBox) return null;
+    const r = resolvePlacements(nineBox.history, nineBox.current, period.to);
+    const byEmail = new Map<string, { potential: Level3; performance: Level3 }>();
+    for (const [userId, pl] of r.byUser) {
+      const email = nineBox.emails[userId];
+      if (email) byEmail.set(normalizeEmail(email), pl);
+    }
+    return { byEmail, mode: r.mode, since: r.since };
+  }, [nineBox, period.to]);
 
   const deptOptions = useMemo<FilterOption<DeptFilter>[]>(() => {
     if (!dataset) return [{ value: 'all', label: 'Все' }];
-    const active = dataset.people.filter((p) => isActiveAt(p, dataset.today));
+    // Счётчики — на конец выбранного периода
+    const active = dataset.people.filter((p) => isActiveAt(p, period.to));
     const count = (f: DeptFilter) => active.filter((p) => inDept(p, f)).length;
     const opts: FilterOption<DeptFilter>[] = [
       { value: 'all', label: 'Все', count: count('all') },
@@ -175,10 +255,10 @@ export default function EconomicsView({
     const none = count('none');
     if (none || dept === 'none') opts.push({ value: 'none', label: 'Без отдела', count: none });
     return opts;
-  }, [dataset, dept]);
+  }, [dataset, dept, period.to]);
 
   const view = useMemo(() => {
-    if (!dataset || !w) return null;
+    if (!dataset) return null;
     const people = dataset.people.filter((p) => inDept(p, dept));
     const series = monthlySeries(people, dataset.company, w.today);
     const b = bridge(people, w);
@@ -189,6 +269,11 @@ export default function EconomicsView({
     const { banded, above } = bandSummary(rows);
     const companyNow = companyFotAt(dataset.company, monthKey(w.today));
     const companyAgo = companyFotAt(dataset.company, monthKey(w.yearAgo));
+    // Год к году: тот же период прошлого года; у первого года учёта его нет
+    const cur = periodMetrics(people, dataset, period.from, period.to);
+    const prev = period.prev ? periodMetrics(people, dataset, period.prev.from, period.prev.to) : null;
+    // 9-Box — только у дизайна
+    const nb = dataset.profession === 'design' && placements ? nineBoxSalary(people, placements.byEmail, period.to) : null;
     return {
       people,
       series,
@@ -197,7 +282,8 @@ export default function EconomicsView({
       bento: {
         now,
         ago,
-        yoy: showYoY(now, ago),
+        // До начала учёта ушедших в наборе нет — изменение за год было бы неверным
+        yoy: period.prev != null && showYoY(now, ago),
         series,
         bridge: b,
         targetRate: settings.fotGrowthTarget,
@@ -212,11 +298,18 @@ export default function EconomicsView({
       hireAvg: avgHireSalary(people, w),
       coverage: coverage(people, w.today),
       companyTurnover: companyTurnover(dataset.company, w.today),
+      yoyRows: yoyRows(cur, prev),
+      insights: yearInsights(cur, prev, { nineBox: nb && nb.placed > 0 ? nb : null, complete: period.complete }),
+      nineBox: nb,
+      // Закончившийся год: подписи «В 2025 — N» под наймами и уходами
+      prevFlow: prev && period.complete ? { year: period.year - 1, hires: prev.hires, exits: prev.exits } : null,
     };
-  }, [dataset, w, dept, settings.fotGrowthTarget]);
+  }, [dataset, w, dept, settings.fotGrowthTarget, period, placements]);
 
   const filtered = dept !== 'all';
   const empty = view != null && view.bento.now.count === 0 && view.b.startCount === 0;
+  // Ни на начало, ни на конец периода: «сейчас» — у идущего года
+  const bothEnds = words.live ? 'Ни сейчас, ни на 1 января' : `Ни на 1 января, ни на 31 декабря ${year}`;
 
   return (
     <KContext.Provider value={k}>
@@ -241,6 +334,25 @@ export default function EconomicsView({
               value={profession}
               onChange={setProfession}
               options={professions.map((p) => ({ value: p, label: PROFESSION_LABELS[p] }))}
+            />
+          )}
+          {/* Год: два — сегменты (133 px); с третьим ряд при «Отдел: Без отдела» + «Сбросить»
+              перестал бы влезать в 1176 px — тогда пилюля «Год: 2027» */}
+          {dataset && years.length > 1 && years.length <= 2 && (
+            <Segmented
+              label="Год"
+              press
+              value={String(year)}
+              onChange={(v) => setYear(Number(v))}
+              options={years.map((y) => ({ value: String(y), label: String(y) }))}
+            />
+          )}
+          {dataset && years.length > 2 && (
+            <FilterDropdown
+              label="Год"
+              value={String(year)}
+              options={[...years].reverse().map((y) => ({ value: String(y), label: String(y) }))}
+              onChange={(v) => setYear(Number(v))}
             />
           )}
           {dataset && <FilterDropdown label="Отдел" value={dept} options={deptOptions} onChange={setDept} />}
@@ -324,13 +436,22 @@ export default function EconomicsView({
               }
             />
           </div>
-        ) : empty && !filtered ? (
+        ) : empty && !filtered && dataset.people.length === 0 ? (
           // Профессия без людей в «Команде» — до сверки с HR так у новых
           <div className="card py-6 animate-fade-in">
             <EmptyState
               icon={<SearchIcon className="w-5 h-5" />}
               title={`${PROFESSION_LABELS[profession]}: в «Команде» никого нет`}
-              hint="Ни сейчас, ни на 1 января. Люди появятся после сверки состава с HR"
+              hint="Ни сейчас, ни с начала учёта. Люди появятся после сверки состава с HR"
+            />
+          </div>
+        ) : empty && !filtered ? (
+          // Люди у профессии есть, но не в этом году
+          <div className="card py-6 animate-fade-in">
+            <EmptyState
+              icon={<SearchIcon className="w-5 h-5" />}
+              title={`${PROFESSION_LABELS[profession]}: в ${year} году никого нет`}
+              hint={`${bothEnds} — цифр за этот год нет`}
             />
           </div>
         ) : empty ? (
@@ -338,7 +459,7 @@ export default function EconomicsView({
             <EmptyState
               icon={<SearchIcon className="w-5 h-5" />}
               title="В этом отделе никого нет"
-              hint="Ни сейчас, ни на 1 января — цифр для этого фильтра нет"
+              hint={`${bothEnds} — цифр для этого фильтра нет`}
               action={
                 <button type="button" onClick={() => setDept('all')} className="btn-secondary btn-sm active:scale-[0.96]">
                   Сбросить фильтр
@@ -348,19 +469,48 @@ export default function EconomicsView({
           </div>
         ) : (
           <div className="space-y-4">
-            <Bento d={view.bento} />
-            <MoneyBridge b={view.b} targetRate={settings.fotGrowthTarget} today={w!.today} coverage={view.coverage} />
+            <YearSummary
+              year={year}
+              subtitle={summarySubtitle(period, Number(TRACK_SINCE.slice(0, 4)))}
+              insights={view.insights}
+              onHighlight={setHighlight}
+            />
+            <Bento d={view.bento} words={words} />
+            <YoyTable
+              rows={view.yoyRows}
+              curLabel={periodColumnLabel(period.from, period.to)}
+              prevLabel={period.prev ? periodColumnLabel(period.prev.from, period.prev.to) : null}
+              trackSinceYear={Number(TRACK_SINCE.slice(0, 4))}
+              highlight={highlight}
+            />
+            <MoneyBridge
+              b={view.b}
+              targetRate={settings.fotGrowthTarget}
+              today={w.today}
+              coverage={view.coverage}
+              words={words}
+            />
             {view.rows.length > 0 && (
-              <LevelsTable rows={view.rows} ceiling={settings.salaryCeiling} profession={profession} />
+              <LevelsTable
+                rows={view.rows}
+                ceiling={settings.salaryCeiling}
+                profession={profession}
+                showPlanned={words.live}
+              />
+            )}
+            {view.nineBox && placements && (
+              <NineBoxCard nb={view.nineBox} words={words} mode={placements.mode} since={placements.since} />
             )}
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-3 items-start">
-              <MonthlyCard series={view.series} today={w!.today} />
+              <MonthlyCard series={view.series} today={w.today} />
               <ChurnCard
                 c={view.churn}
                 companyTurnoverPct={view.companyTurnover}
                 ytd={{ hires: view.b.hireCount + view.b.inOut, exits: view.b.leaverCount + view.b.inOut }}
                 hireAvg={view.hireAvg}
-                windowLabel={`${fmtDate(addDays(w!.yearAgo, 1))} — ${fmtDate(w!.today)}`}
+                windowLabel={`${fmtDate(addDays(w.yearAgo, 1))} — ${fmtDate(w.today)}`}
+                words={words}
+                prevYear={view.prevFlow}
               />
             </div>
           </div>
@@ -369,8 +519,8 @@ export default function EconomicsView({
         <p className="text-center text-[11px] text-ash mt-10 text-pretty tabular-nums">
           {asOfLabel ? `Данные HR-портала от ${asOfLabel}` : 'Данных HR-портала нет'} ·{' '}
           {mode === 'hand' ? 'Суммы на руки' : `Суммы для компании, × ${nf(k, 2)}`} ·{' '}
-          {/* Не дизайн видит только владелец (lib/profession) */}
-          {profession === 'design' ? 'Видно только админам' : 'Видно только вам'}
+          {/* «Экономика» целиком — только владельцу (решение владельца 07.12.2026) */}
+          Видно только вам
           {dataset && dataset.notes.missingInHr > 0 && (
             <>
               <br />

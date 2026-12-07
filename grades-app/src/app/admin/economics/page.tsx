@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic';
 
+import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { requireRole } from '@/lib/session';
 import { todayMoscowIso } from '@/lib/dates';
@@ -9,20 +10,27 @@ import { loadSettings } from '@/lib/settings';
 import { displayEconomics, loadDisplayRates } from '@/lib/salaryOverride';
 import { buildEconomicsDataset, inEconomicsContour, type EconomicsDataset, type GradesOverlay } from '@/lib/economics';
 import { normalizeBreaks } from '@/lib/employmentBreaks';
+import { yearOptions } from '@/lib/economicsYear';
+import { loadPlacementData } from '@/lib/matrixHistoryDb';
+import { parseYearParam, YEAR_PARAM } from '@/lib/yearParam';
 import {
+  DESIGN,
   PROFESSION_PARAM,
   parseProfessionParam,
   professionsFor,
   visibleUsersWhere,
   type Profession,
 } from '@/lib/profession';
-import { loadProfessionViewer } from '@/lib/professionAccess';
-import EconomicsView from './EconomicsView';
+import { loadIsOwner, loadProfessionViewer } from '@/lib/professionAccess';
+import EconomicsView, { type NineBoxData } from './EconomicsView';
 
 /**
- * /admin/economics — «Экономика» дизайна (Phase 23.6b). Только админ: суммы
- * всей истории и причины ухода никому больше не уходят — проверка здесь, на
- * сервере, а пункт меню у остальных не рисуется (admin/layout).
+ * /admin/economics — «Экономика» (Phase 23.6b). Только владелец — главный
+ * админ, вошедший сам (решение владельца 07.12.2026; до этого — любой
+ * админ): суммы всей истории и причины ухода никому больше не уходят.
+ * Остальным, другим админам и владельцу под «Войти как» тоже, — 404, как
+ * будто страницы нет: проверка в economics/layout (до каркаса загрузки) и
+ * здесь, на сервере; пункт меню у остальных не рисуется (admin/layout).
  *
  * Контур — люди «Команды» (designer/stardiz/lead: работают или ушли не
  * раньше TRACK_SINCE), даты — из Грейдов. Ставки и журнал — из HR по их
@@ -32,10 +40,16 @@ import EconomicsView from './EconomicsView';
  * Ставки — какими их видит этот зритель (lib/salaryOverride): выборка в
  * кэше общая, копию под зрителя делаем здесь.
  *
- * Профессии (0.85.0, lib/profession): владельцу, вошедшему сам, — вкладки
- * «Дизайн · Аналитика · Исследования», каждая считается только по своим
- * людям (общего итога нет). Остальным админам — только дизайн: людей не из
- * дизайна в данных страницы нет вовсе.
+ * Профессии (0.85.0, lib/profession): вкладки «Дизайн · Аналитика ·
+ * Исследования», каждая считается только по своим людям (общего итога нет).
+ * Фильтр людей под зрителя (visibleUsersWhere) остаётся страховкой: другим
+ * админам страница больше не открывается вовсе.
+ *
+ * Год (0.88.0): ?year= — один из годов переключателя (lib/economicsYear →
+ * yearOptions), иначе текущий; все блоки считаются за выбранный год на
+ * клиенте. Для «Зарплат по 9-box» — история 9-Box людей дизайна
+ * (lib/matrixHistoryDb) и их email: положение на конец года клиент находит
+ * сам (lib/matrixHistory → resolvePlacements).
  */
 
 const MOSCOW_TIME = new Intl.DateTimeFormat('ru-RU', {
@@ -62,15 +76,20 @@ function snapshotLabel(takenAt: string, today: string): string {
 export default async function EconomicsPage({
   searchParams,
 }: {
-  searchParams?: { [PROFESSION_PARAM]?: string };
+  searchParams?: { [PROFESSION_PARAM]?: string; [YEAR_PARAM]?: string };
 }) {
   const me = await requireRole('admin');
+  // Только владелец (решение владельца 07.12.2026); остальным — 404.
+  // Запрос в базу — из кэша layout (loadIsOwner)
+  if (!(await loadIsOwner(me))) notFound();
   const today = todayMoscowIso();
   const pv = await loadProfessionViewer(me);
   const professions = professionsFor(pv);
   // Вкладка из адреса (?prof=) — только если зрителю она доступна
   const requested = parseProfessionParam(searchParams?.[PROFESSION_PARAM]);
   const initialProfession: Profession = requested && professions.includes(requested) ? requested : 'design';
+  // Год из адреса (?year=) — только из списка переключателя, иначе текущий
+  const initialYear = parseYearParam(searchParams?.[YEAR_PARAM], yearOptions(today)) ?? Number(today.slice(0, 4));
 
   // Люди — первыми: по их email идём в HR, параллельно с остальными чтениями.
   // Не владельцу — только дизайн (visibleUsersWhere)
@@ -117,7 +136,18 @@ export default async function EconomicsPage({
     ),
   );
 
-  const [users, hr, grades, settings, rates] = await Promise.all([
+  // 9-Box — только у дизайна (DESIGN_ONLY в loadPlacementData); не прочиталась —
+  // страница без «Зарплат по 9-box», а не ошибка
+  const placementsP = professions.includes(DESIGN)
+    ? usersP
+        .then((list) => loadPlacementData(list.filter((u) => u.profession === DESIGN).map((u) => u.id)))
+        .catch((err: unknown) => {
+          console.error('[economics] 9-box unavailable:', err);
+          return null;
+        })
+    : Promise.resolve(null);
+
+  const [users, hr, grades, settings, rates, placements] = await Promise.all([
     usersP,
     hrP,
     // Грейд — последней опубликованной оценки, как в «Команде»
@@ -133,6 +163,7 @@ export default async function EconomicsPage({
       console.error('[economics] HR unavailable:', err);
       return null;
     }),
+    placementsP,
   ]);
   const raw = hr.raw && rates ? displayEconomics(hr.raw, rates) : null;
 
@@ -172,11 +203,23 @@ export default async function EconomicsPage({
   const asOfLabel = raw ? MOSCOW_TIME.format(new Date(raw.fetchedAt)) : null;
   // Набор из слепка — дата данных рядом с цифрами
   const hrDateLabel = raw?.source === 'snapshot' ? snapshotLabel(raw.fetchedAt, today) : null;
+  // email — только тех, кто есть в истории или в матрице: клиенту больше не нужно
+  let nineBox: NineBoxData | null = null;
+  if (placements) {
+    const placed = new Set([...placements.history, ...placements.current].map((r) => r.userId));
+    nineBox = {
+      ...placements,
+      emails: Object.fromEntries(users.filter((u) => placed.has(u.id)).map((u) => [u.id, u.email])),
+    };
+  }
 
   return (
     <EconomicsView
       datasets={datasets}
       initialProfession={initialProfession}
+      today={today}
+      initialYear={initialYear}
+      nineBox={nineBox}
       initialSettings={settings}
       asOfLabel={asOfLabel}
       stale={hr.stale}

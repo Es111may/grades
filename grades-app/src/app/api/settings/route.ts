@@ -1,6 +1,11 @@
 /**
- * GET /api/settings — настройки «Экономики» (только админ).
- * PUT /api/settings — сохранить все три сразу (только админ).
+ * GET /api/settings — настройки «Экономики» (только владелец).
+ * PUT /api/settings — сохранить все три сразу (только владелец).
+ *
+ * Владелец — главный админ, вошедший сам (lib/professionAccess →
+ * loadIsOwner): «Экономика» целиком — только ему (решение владельца
+ * 07.12.2026; до этого — любой админ). Остальным — 403. Других настроек,
+ * кроме «Экономики», у роута нет.
  *
  * Тело PUT — в единицах хранения (lib/settings):
  *   { payrollTaxRate: 0…1, fotGrowthTarget: 0…1, salaryCeiling: ₽ | null }
@@ -13,25 +18,26 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/session';
 import { writeAudit } from '@/lib/audit';
+import { loadIsOwner } from '@/lib/professionAccess';
 import { changedSettings, loadSettings, saveSettings, settingsSchema } from '@/lib/settings';
 
 /** Действие для журнала. Подпись в AUDIT_ACTION_LABEL — «Настройки изменены». */
 const SETTINGS_UPDATED = 'settings_updated';
 
-async function requireAdmin() {
+async function requireOwner() {
   const me = await getCurrentUser();
-  return me?.id && me.role === 'admin' ? me : null;
+  return me?.id && (await loadIsOwner(me)) ? me : null;
 }
 
 export async function GET() {
-  const me = await requireAdmin();
+  const me = await requireOwner();
   if (!me) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   return NextResponse.json({ settings: await loadSettings() });
 }
 
 export async function PUT(req: NextRequest) {
-  const me = await requireAdmin();
-  if (!me) return NextResponse.json({ error: 'Настройки меняет только админ' }, { status: 403 });
+  const me = await requireOwner();
+  if (!me) return NextResponse.json({ error: 'Настройки меняет только владелец' }, { status: 403 });
 
   const body = await req.json().catch(() => null);
   const parsed = settingsSchema.safeParse(body);

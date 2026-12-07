@@ -2,6 +2,11 @@
 
 // Шапка «Экономики»: четыре карточки, как bento на «Команде» — число 44 px,
 // изменение за год (YoY), подпись и полоса снизу.
+//
+// Год (0.88.0): цифры — на конец выбранного периода. У идущего года подписи
+// «сейчас» и «с 1 января», с плановыми пересмотрами; у закончившегося —
+// «31 декабря» и «за год», без плана. Изменения за год у 2025 нет (yoy:
+// false) — до начала учёта ушедших в наборе нет.
 
 import type { ReactNode } from 'react';
 import Tooltip from '@/components/Tooltip';
@@ -19,6 +24,7 @@ import {
   type Snapshot,
 } from '@/lib/economics';
 import { Info, Mln, Rate } from './ui';
+import type { PeriodWords } from './period';
 
 export type BentoData = {
   now: Snapshot;
@@ -147,7 +153,7 @@ function Sparkline({ points, label }: { points: number[]; label: (v: number) => 
   );
 }
 
-export default function Bento({ d }: { d: BentoData }) {
+export default function Bento({ d, words }: { d: BentoData; words: PeriodWords }) {
   const { now, ago, yoy, bridge: b } = d;
   const targetPct = d.targetRate * 100;
   const fotYoY = ago.fot > 0 ? ((now.fot - ago.fot) / ago.fot) * 100 : null;
@@ -157,6 +163,8 @@ export default function Bento({ d }: { d: BentoData }) {
   const last12 = d.series.slice(-12);
   const shares = last12.map((m) => m.share).filter((v): v is number => v != null);
   const smallMedian = now.paidCount > 0 && now.paidCount <= 3;
+  // План — только у идущего года: у закончившегося пересмотры уже не план
+  const plannedPct = words.live ? (b.plannedGrowthPct ?? b.growthPct) : b.growthPct;
 
   return (
     <div data-comment-anchor="economics-bento" className="grid grid-cols-4 gap-3 animate-fade-up" style={{ animationDelay: '140ms' }}>
@@ -164,7 +172,9 @@ export default function Bento({ d }: { d: BentoData }) {
         label="ФОТ / мес"
         info={
           <>
-            Сумма текущих ставок работающих, вместе с почасовщиками.
+            {words.live
+              ? 'Сумма текущих ставок работающих, вместе с почасовщиками.'
+              : `Сумма ставок работавших на ${words.endDay}, вместе с почасовщиками.`}
             {now.mean != null && (
               <>
                 {' '}
@@ -179,12 +189,13 @@ export default function Bento({ d }: { d: BentoData }) {
         delta={yoy && fotYoY != null ? `${formatPct(fotYoY)} за год` : null}
         caption={
           <>
-            С 1 января {b.growthPct == null ? '—' : fmtSignedPct(b.growthPct)} · ориентир +{nf(targetPct, 1)}%
+            {words.live ? 'С 1 января' : 'За год'} {b.growthPct == null ? '—' : fmtSignedPct(b.growthPct)} · ориентир +
+            {nf(targetPct, 1)}%
           </>
         }
       >
         {b.growthPct != null && (
-          <GuideBar now={b.growthPct} planned={b.plannedGrowthPct ?? b.growthPct} target={targetPct} />
+          <GuideBar now={b.growthPct} planned={plannedPct ?? b.growthPct} target={targetPct} />
         )}
       </StatCard>
 
@@ -194,17 +205,23 @@ export default function Bento({ d }: { d: BentoData }) {
         delta={yoy ? `${fmtSigned(now.count - ago.count)} за год` : null}
         caption={
           <>
-            С 1 января: {hiresYtd} {plural(hiresYtd, ['найм', 'найма', 'наймов'])}, {leaversYtd}{' '}
+            {words.live ? 'С 1 января' : 'За год'}: {hiresYtd} {plural(hiresYtd, ['найм', 'найма', 'наймов'])},{' '}
+            {leaversYtd}{' '}
             {plural(leaversYtd, ['уход', 'ухода', 'уходов'])}
           </>
         }
       >
-        <Sparkline points={last12.map((m) => m.count)} label={(v) => `Сейчас ${v} ${plural(v, PEOPLE_FORMS)}`} />
+        <Sparkline
+          points={last12.map((m) => m.count)}
+          label={(v) => (words.live ? `Сейчас ${v} ${plural(v, PEOPLE_FORMS)}` : `${words.endDay} — ${v} ${plural(v, PEOPLE_FORMS)}`)}
+        />
       </StatCard>
 
       <StatCard
         label="Медиана ставки"
-        info="Середина текущих ставок: половина получает меньше, половина — больше. Не искажается одной большой ставкой. Почасовщики не входят."
+        info={`Середина ${
+          words.live ? 'текущих ставок' : `ставок на ${words.endDay}`
+        }: половина получает меньше, половина — больше. Не искажается одной большой ставкой. Почасовщики не входят.`}
         value={now.median == null ? '—' : <Rate rub={now.median} />}
         unit={now.median == null ? undefined : 'тыс.'}
         delta={
@@ -224,7 +241,13 @@ export default function Bento({ d }: { d: BentoData }) {
                 У тех же людей с 1 января {formatPct(d.cohort.pct)}
                 {/* Иконка — в строке текста: при переносе едет со словами, а не к краю */}
                 <span className="inline-flex align-[-2px] ml-1.5">
-                  <Info text="Медиана у тех, кто работал и 1 января, и сейчас. Общая медиана может упасть из-за найма — эта цифра показывает, что было со ставками у оставшихся." />
+                  <Info
+                    text={`${
+                      words.live
+                        ? 'Медиана у тех, кто работает с прошлого года без перерыва'
+                        : `Медиана у тех, кто перешёл в год из прошлого и без перерыва работал до ${words.endDay}`
+                    }. Общая медиана может упасть из-за найма — эта цифра показывает, что было со ставками у оставшихся.`}
+                  />
                 </span>
               </span>
             )}
@@ -258,7 +281,12 @@ export default function Bento({ d }: { d: BentoData }) {
           )
         }
       >
-        {shares.length > 1 && <Sparkline points={shares} label={(v) => `Сейчас ${fmtShare(v)}%`} />}
+        {shares.length > 1 && (
+          <Sparkline
+            points={shares}
+            label={(v) => (words.live ? `Сейчас ${fmtShare(v)}%` : `В декабре — ${fmtShare(v)}%`)}
+          />
+        )}
       </StatCard>
     </div>
   );

@@ -6,6 +6,7 @@
 // активный админ по БД, без «Войти как». Под имперсонацией (кто бы под кем
 // ни вошёл) людей не из дизайна не видит никто.
 
+import { cache } from 'react';
 import { prisma } from './db';
 import { managesAdmins } from './primaryAdmin';
 import { DESIGN, type ProfessionViewer } from './profession';
@@ -22,6 +23,22 @@ export async function loadProfessionViewer(me: Me): Promise<NonNullable<Professi
     return { seesAllProfessions: false };
   }
 }
+
+/**
+ * Владелец ли зритель — та же проверка, что seesAllProfessions (главный
+ * админ по БД, вошедший сам). «Экономика» целиком — только ему (решение
+ * владельца 07.12.2026): здесь — пункт меню, страница, /api/settings,
+ * «Функционал»; комментарии на ней и правка настроек в «Действиях» берут
+ * seesAllProfessions напрямую. Не админ по сессии и «Войти как» — сразу
+ * нет, без запроса. Кэш на запрос (React cache, по объекту сессии из
+ * getCurrentUser): меню в admin/layout и страница спрашивают базу один раз.
+ */
+export const loadIsOwner = cache(
+  async (me: { id: number; role: string; impersonatorId: number | null } | null): Promise<boolean> => {
+    if (!me || me.role !== 'admin' || me.impersonatorId !== null) return false;
+    return (await loadProfessionViewer(me)).seesAllProfessions;
+  },
+);
 
 /**
  * id людей не из дизайна — для фильтров, где человек виден не строкой
@@ -49,7 +66,8 @@ export type UiCommentAccess = {
 
 /**
  * Комментарии к интерфейсу под зрителя: вкладки профессий, поп-апы людей не
- * из дизайна и треды «только владелец» — только владельцу, вошедшему сам.
+ * из дизайна, «Экономика» и треды «только владелец» — только владельцу,
+ * вошедшему сам.
  */
 export async function uiCommentAccess(me: Me): Promise<UiCommentAccess> {
   const viewer = await loadProfessionViewer(me);

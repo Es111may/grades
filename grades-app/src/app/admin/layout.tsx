@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { requireRole } from '@/lib/session';
+import { loadIsOwner } from '@/lib/professionAccess';
 import {
   ensureBuildNames,
   ensureNonGradingBuilds,
@@ -27,14 +28,17 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   await ensureProjectsSeeded();
   const isAdminish = user.role === 'admin' || user.role === 'lead';
   const isLeadLike = user.role === 'lead' || user.role === 'stardiz';
+  // «Экономика» — только владельцу, вошедшему сам (решение владельца
+  // 07.12.2026). Не админу — без запроса; страница спросит из кэша
+  const isOwner = await loadIsOwner(user);
   const navItems = isAdminish
     ? [
         { href: '/admin/users', label: 'Команда' },
         { href: '/admin/matrix', label: 'Скиллы' },
         { href: '/admin/grades', label: 'Грейды' },
         { href: '/lead/assessments', label: 'Оценки' },
-        // «Экономика» (Phase 23.6b) — только админ; страница проверяет роль сама
-        ...(user.role === 'admin' ? [{ href: '/admin/economics', label: 'Экономика' }] : []),
+        // «Экономика» (Phase 23.6b) — только владелец; страница проверяет сама
+        ...(isOwner ? [{ href: '/admin/economics', label: 'Экономика' }] : []),
         // Аудит-лог (Phase 19) — admin и lead. Стардизам не показываем,
         // как договорились с Pavel'ом.
         { href: '/admin/audit', label: 'Действия' },

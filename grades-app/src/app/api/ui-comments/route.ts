@@ -152,7 +152,8 @@ export async function POST(req: NextRequest) {
       text: parsed.data.text,
       authorId: me.id,
       // Владелец на странице, где видит людей не из дизайна (/admin/audit):
-      // в тексте, якоре и снимке может быть такой человек — тред только его
+      // в тексте, якоре и снимке может быть такой человек — тред только его.
+      // На «Экономике» — тоже: страница только его (07.12.2026)
       ownerOnly: access.ownerOnly(parsed.data.path),
       appVersion: APP_VERSION,
     },

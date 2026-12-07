@@ -165,4 +165,44 @@ describe('данные страницы', () => {
       }
     }
   });
+  it('«только владельцу» — запись адресована только админу, пункт — не шире записи', () => {
+    // Владелец — админ: запись «только владельцу» для лида или стардиза не
+    // отфильтровалась бы по роли
+    const adminOnly = (roles: FeatureRole[] | undefined) => !roles || (roles.length === 1 && roles[0] === 'admin');
+    for (const x of UPDATES) {
+      if (x.owner) expect(adminOnly(x.roles), x.id).toBe(true);
+      for (const d of x.details) if (d.owner) expect(x.roles.includes('admin') && adminOnly(d.roles), `${x.id}: ${d.text}`).toBe(true);
+    }
+    for (const sec of SECTIONS) {
+      if (sec.owner) expect(adminOnly(sec.roles), sec.id).toBe(true);
+      for (const i of sec.items) if (i.owner) expect(sec.roles.includes('admin') && adminOnly(i.roles), `${sec.id}: ${i.title}`).toBe(true);
+    }
+  });
+});
+
+describe('«Экономика» — только владельцу (решение владельца 07.12.2026)', () => {
+  const mentions = (xs: unknown) => JSON.stringify(xs).includes('Экономик');
+
+  it('владелец видит записи и пункты про «Экономику»', () => {
+    expect(ids(updatesFor('admin', { owner: true }))).toContain('economics');
+    expect(ids(sectionsFor('admin', { owner: true }))).toContain('economics');
+  });
+
+  it('другой админ — без них: ни записей, ни пунктов', () => {
+    const upd = updatesFor('admin');
+    const sec = sectionsFor('admin');
+    expect(ids(upd)).not.toContain('economics');
+    expect(ids(sec)).not.toContain('economics');
+    // Пункты про «Экономику» внутри общих записей тоже срезаны
+    expect(mentions(upd.map((u) => u.details))).toBe(false);
+    expect(mentions(sec.map((x) => x.items))).toBe(false);
+    expect(updatesFor('admin', { owner: false })).toEqual(upd);
+  });
+
+  it('лид и стардиз — тоже без них', () => {
+    for (const role of ['lead', 'stardiz'] as FeatureRole[]) {
+      expect(mentions(updatesFor(role))).toBe(false);
+      expect(mentions(sectionsFor(role))).toBe(false);
+    }
+  });
 });

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { auditVisibilityWhere, canSeeAuditEntry, isCompAuditAction } from '../auditVisibility';
 
 const admin = { id: 1, role: 'admin' };
+// Владелец — главный админ, вошедший сам (lib/professionAccess)
+const owner = { id: 2, role: 'admin', seesAllProfessions: true };
 const lead = { id: 10, role: 'lead' };
 const stardiz = { id: 20, role: 'stardiz' };
 
@@ -60,9 +62,27 @@ describe('canSeeAuditEntry', () => {
   });
 });
 
+describe('настройки «Экономики» — только владельцу (решение владельца 07.12.2026)', () => {
+  const settings = { action: 'settings_updated', targetType: 'settings', targetId: null };
+  it('владелец видит, другой админ, лид и стардиз — нет', () => {
+    expect(canSeeAuditEntry(owner, settings, [])).toBe(true);
+    for (const v of [admin, lead, stardiz]) expect(canSeeAuditEntry(v, settings, [])).toBe(false);
+  });
+  it('нет признака владельца — не владелец', () => {
+    expect(canSeeAuditEntry({ ...owner, seesAllProfessions: false }, settings, [])).toBe(false);
+    expect(canSeeAuditEntry({ id: 2, role: 'admin' }, settings, [])).toBe(false);
+  });
+  it('остальное у админа не режется', () => {
+    expect(canSeeAuditEntry(admin, { action: 'planned_raise_set', targetType: 'user', targetId: 555 }, [])).toBe(true);
+  });
+});
+
 describe('auditVisibilityWhere', () => {
-  it('админу — без условий', () => {
-    expect(auditVisibilityWhere(admin, [])).toEqual({});
+  it('владельцу — без условий', () => {
+    expect(auditVisibilityWhere(owner, [])).toEqual({});
+  });
+  it('другому админу — только без настроек «Экономики»', () => {
+    expect(auditVisibilityWhere(admin, [])).toEqual({ AND: [{ action: { not: 'settings_updated' } }] });
   });
   it('лиду — деньги только по разрешённым людям, увольнение не режется', () => {
     expect(auditVisibilityWhere(lead, compIds)).toEqual({
@@ -78,6 +98,7 @@ describe('auditVisibilityWhere', () => {
             { targetType: 'user', targetId: { in: [100] } },
           ],
         },
+        { action: { not: 'settings_updated' } },
       ],
     });
   });

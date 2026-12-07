@@ -5,6 +5,12 @@
 // прирост зарплат (ГПЗП), средний прирост на человека (СГПЗП) и ориентир года.
 // Сокращения таблички — только в подсказках. Ориентир — не бюджет: без «запаса»
 // и без цвета-оценки.
+//
+// Начало года — вечер 31 декабря (0.88.0, lib/economics → bridge): те, кто
+// перешёл в год из прошлого, со ставками на 31 декабря; повышение с 1 января —
+// повышение года, нанятый 1 января — найм. Год (0.88.0): у закончившегося
+// года конец — «31 декабря», заголовок — «за 2025 год», без пересмотров в
+// плане (план — только у идущего года).
 
 import type { ReactNode } from 'react';
 import Tooltip from '@/components/Tooltip';
@@ -19,6 +25,7 @@ import {
   type Bridge,
 } from '@/lib/economics';
 import { Info, Mln, Rate, SheetTerm, SignedSumK, SumK } from './ui';
+import type { PeriodWords } from './period';
 
 type Step = {
   key: string;
@@ -46,12 +53,16 @@ export default function MoneyBridge({
   targetRate,
   today,
   coverage,
+  words,
 }: {
   b: Bridge;
   targetRate: number;
+  /** Конец периода (YYYY-MM-DD): сегодня или 31 декабря выбранного года. */
   today: string;
   coverage: { have: number; total: number };
+  words: PeriodWords;
 }) {
+  const live = words.live;
   const targetPct = targetRate * 100;
   const target = b.start * (1 + targetRate);
 
@@ -63,9 +74,9 @@ export default function MoneyBridge({
     from: 0,
     to: b.start,
     value: <><Mln rub={b.start} /> млн</>,
-    label: '1 января',
+    label: 'Начало года',
     sub: `${b.startCount} ${plural(b.startCount, PEOPLE_FORMS)}`,
-    tip: <>ФОТ на 1 января — <SumK rub={b.start} /> тыс.</>,
+    tip: <>ФОТ на начало года (ставки на 31 декабря) — <SumK rub={b.start} /> тыс.</>,
   });
   steps.push({
     key: 'raises',
@@ -75,7 +86,7 @@ export default function MoneyBridge({
     value: <SignedSumK rub={b.raises} />,
     label: 'Повышения',
     sub: `${b.raiseCount} ${plural(b.raiseCount, ['повышение', 'повышения', 'повышений'])}`,
-    tip: 'Рост ставок у тех, кто работал 1 января и работает сейчас',
+    tip: `${live ? 'Рост ставок у тех, кто работает с прошлого года: ставка сейчас против 31 декабря' : 'Рост ставок у тех, кто работал весь год: ставка на 31 декабря против 31 декабря прошлого года'}, повышения 1 января — тоже`,
   });
   if (b.cuts < 0) {
     steps.push({
@@ -86,7 +97,9 @@ export default function MoneyBridge({
       value: <SignedSumK rub={b.cuts} />,
       label: 'Понижения',
       sub: `${b.cutCount} ${plural(b.cutCount, PEOPLE_FORMS)}`,
-      tip: 'Снижение ставок у тех, кто работал 1 января и работает сейчас',
+      tip: live
+        ? 'Снижение ставок у тех, кто работает с прошлого года: ставка сейчас против 31 декабря'
+        : 'Снижение ставок у тех, кто работал весь год: ставка на 31 декабря против 31 декабря прошлого года',
     });
   }
   steps.push({
@@ -97,7 +110,9 @@ export default function MoneyBridge({
     value: <SignedSumK rub={b.hires} />,
     label: 'Наймы',
     sub: `${b.hireCount} ${plural(b.hireCount, PEOPLE_FORMS)}`,
-    tip: 'Текущие ставки нанятых с 1 января, кто работает сейчас',
+    tip: live
+      ? 'Текущие ставки нанятых с 1 января, кто работает сейчас'
+      : `Ставки на ${words.endDay} у нанятых за год, кто работал на конец года`,
   });
   steps.push({
     key: 'leavers',
@@ -107,7 +122,7 @@ export default function MoneyBridge({
     value: <SignedSumK rub={-b.leavers} />,
     label: 'Уходы',
     sub: `${b.leaverCount} ${plural(b.leaverCount, PEOPLE_FORMS)}`,
-    tip: 'Ставки ушедших на 1 января',
+    tip: 'Ставки ушедших на начало года (на 31 декабря)',
   });
   steps.push({
     key: 'end',
@@ -115,20 +130,27 @@ export default function MoneyBridge({
     from: 0,
     to: b.end,
     value: <><Mln rub={b.end} /> млн</>,
-    label: 'Сейчас',
+    label: words.endLabel,
     sub: `${b.endCount} ${plural(b.endCount, PEOPLE_FORMS)}`,
-    tip: <>ФОТ сейчас — <SumK rub={b.end} /> тыс.</>,
+    tip: (
+      <>
+        ФОТ {live ? 'сейчас' : `на ${words.endDay}`} — <SumK rub={b.end} /> тыс.
+      </>
+    ),
   });
-  steps.push({
-    key: 'plan',
-    kind: 'plan',
-    from: b.end,
-    to: b.end + b.planned,
-    value: <SignedSumK rub={b.planned} />,
-    label: 'Пересмотры',
-    sub: b.plannedCount ? `${b.plannedCount} в плане до декабря` : 'Не запланированы',
-    tip: 'Плановые пересмотры до 31 декабря: новая ставка минус текущая',
-  });
+  // Пересмотры в плане — только у идущего года
+  if (live) {
+    steps.push({
+      key: 'plan',
+      kind: 'plan',
+      from: b.end,
+      to: b.end + b.planned,
+      value: <SignedSumK rub={b.planned} />,
+      label: 'Пересмотры',
+      sub: b.plannedCount ? `${b.plannedCount} в плане до декабря` : 'Не запланированы',
+      tip: 'Плановые пересмотры до 31 декабря: новая ставка минус текущая',
+    });
+  }
 
   // Шкала не от нуля: приросты в 5–15% на полной шкале были бы чертой
   const levels = [...steps.flatMap((s) => (s.kind === 'total' ? [s.to] : [s.from, s.to])), target];
@@ -144,7 +166,7 @@ export default function MoneyBridge({
   return (
     <section data-comment-anchor="economics-bridge" className="card p-5 animate-fade-up" style={{ animationDelay: '210ms' }}>
       <div className="flex items-baseline justify-between gap-4 mb-2">
-        <h3 className="text-base font-medium text-balance">Куда ушли деньги с 1 января</h3>
+        <h3 className="text-base font-medium text-balance">Куда ушли деньги {words.span}</h3>
         <span className="text-[11px] text-ash whitespace-nowrap tabular-nums">
           ФОТ / мес, 01.01 → {fmtDay(today)}.{today.slice(0, 4)}
         </span>
@@ -219,8 +241,8 @@ export default function MoneyBridge({
             <Info
               text={
                 <>
-                  На сколько в месяц выросли ставки с 1 января: текущая ставка минус ставка на 1 января у всех, у
-                  кого она выросла. Наймы и уходы не входят.
+                  На сколько в месяц выросли ставки {words.span}: {live ? 'текущая ставка' : `ставка на ${words.endDay}`}{' '}
+                  минус ставка на 31 декабря прошлого года у всех, у кого она выросла. Наймы и уходы не входят.
                   <SheetTerm term="ГПЗП" />
                 </>
               }
@@ -230,7 +252,7 @@ export default function MoneyBridge({
             <SumK rub={b.raises} />
             <span className="text-sm text-ash font-normal tracking-normal ml-1">тыс.</span>
           </div>
-          <div className="text-xs text-stone mt-2">Сумма повышений с 1 января</div>
+          <div className="text-xs text-stone mt-2">Сумма повышений {words.span}</div>
         </div>
         <div>
           <div className="flex items-center gap-1.5 h-3.5">
@@ -251,7 +273,7 @@ export default function MoneyBridge({
           <div className="text-xs text-stone mt-2 tabular-nums">
             {b.raiseCount
               ? `Среднее по ${b.raiseCount} ${plural(b.raiseCount, ['повышению', 'повышениям', 'повышениям'])}`
-              : 'Повышений с 1 января нет'}
+              : `Повышений ${words.span} нет`}
           </div>
         </div>
         <div>
@@ -259,26 +281,32 @@ export default function MoneyBridge({
             <span className="label-mono text-stone">Ориентир на год</span>
             <Info
               align="right"
-              text="Ориентир, а не бюджет: рост всего ФОТ к 31 декабря относительно 1 января, вместе с наймом. Задаётся в настройках."
+              text="Ориентир, а не бюджет: рост всего ФОТ к 31 декабря относительно начала года, вместе с наймом. Задаётся в настройках."
             />
           </div>
           <div className="font-display text-[22px] leading-none font-medium tracking-tight mt-3 tabular-nums">
             +{nf(targetPct, 1)}%
           </div>
-          <div className="text-xs text-stone mt-2 leading-relaxed tabular-nums text-pretty">
-            Сейчас {b.growthPct == null ? '—' : fmtSignedPct(b.growthPct)} · с пересмотрами{' '}
-            {b.plannedGrowthPct == null ? '—' : fmtSignedPct(b.plannedGrowthPct)}
-            <div className="text-ash">
-              {b.plannedCount ? (
-                <>
-                  В плане {b.plannedCount} {plural(b.plannedCount, ['пересмотр', 'пересмотра', 'пересмотров'])} ·{' '}
-                  <SignedSumK rub={b.planned} />
-                </>
-              ) : (
-                'Плановых пересмотров до декабря нет'
-              )}
+          {live ? (
+            <div className="text-xs text-stone mt-2 leading-relaxed tabular-nums text-pretty">
+              Сейчас {b.growthPct == null ? '—' : fmtSignedPct(b.growthPct)} · с пересмотрами{' '}
+              {b.plannedGrowthPct == null ? '—' : fmtSignedPct(b.plannedGrowthPct)}
+              <div className="text-ash">
+                {b.plannedCount ? (
+                  <>
+                    В плане {b.plannedCount} {plural(b.plannedCount, ['пересмотр', 'пересмотра', 'пересмотров'])} ·{' '}
+                    <SignedSumK rub={b.planned} />
+                  </>
+                ) : (
+                  'Плановых пересмотров до декабря нет'
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="text-xs text-stone mt-2 leading-relaxed tabular-nums text-pretty">
+              Итог года {b.growthPct == null ? '—' : fmtSignedPct(b.growthPct)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -288,12 +316,13 @@ export default function MoneyBridge({
           Шкала не от нуля.{' '}
           {b.inOut > 0 && (
             <>
-              {b.inOut} {plural(b.inOut, PEOPLE_FORMS)} {b.inOut === 1 ? 'нанят и ушёл' : 'наняты и ушли'} в этом году —
+              {b.inOut} {plural(b.inOut, PEOPLE_FORMS)} {b.inOut === 1 ? 'нанят и ушёл' : 'наняты и ушли'}{' '}
+              {live ? 'в этом году' : `в ${words.year} году`} —
               в разложение не {b.inOut === 1 ? 'входит' : 'входят'}.{' '}
             </>
           )}
           История ставок в HR есть по {coverage.have} из {coverage.total}
-          {coverage.have < coverage.total ? ' — у остальных ставка на 1 января приближена текущей.' : '.'}
+          {coverage.have < coverage.total ? ' — у остальных ставка на начало года приближена текущей.' : '.'}
         </span>
       </div>
     </section>

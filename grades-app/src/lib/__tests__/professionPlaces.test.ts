@@ -6,6 +6,7 @@ vi.mock('../db', () => ({ prisma: {} }));
 import { auditVisibilityWhere, canSeeAuditEntry } from '../auditVisibility';
 import {
   UI_COMMENT_OWNER_ONLY_PAGES,
+  UI_COMMENT_OWNER_PAGES,
   normalizeUiCommentPath,
   uiCommentOwnerOnly,
   uiCommentPageOf,
@@ -45,15 +46,19 @@ describe('«Действия»: записи о людях не из дизай�
       expect(canSeeAuditEntry(v, level, [], HIDDEN)).toBe(false);
       expect(canSeeAuditEntry(v, imported, [], HIDDEN)).toBe(false);
       expect(canSeeAuditEntry(v, designer, [], HIDDEN)).toBe(true);
-      expect(canSeeAuditEntry(v, settings, [], HIDDEN)).toBe(true);
+      // Настройки «Экономики» — только владельцу (решение владельца 07.12.2026)
+      expect(canSeeAuditEntry(v, settings, [], HIDDEN)).toBe(false);
     }
+    expect(canSeeAuditEntry(OWNER, settings, [], [])).toBe(true);
   });
 
   it('условие Prisma — без NOT поверх IN: записи без цели не теряются', () => {
     const hidden = {
       OR: [{ targetType: { not: 'user' } }, { targetId: null }, { targetId: { notIn: HIDDEN } }],
     };
-    expect(auditVisibilityWhere(OTHER_ADMIN, [], HIDDEN)).toEqual({ AND: [hidden] });
+    expect(auditVisibilityWhere(OTHER_ADMIN, [], HIDDEN)).toEqual({
+      AND: [{ action: { not: 'settings_updated' } }, hidden],
+    });
     expect((auditVisibilityWhere(LEAD, [], HIDDEN) as { AND: unknown[] }).AND).toContainEqual(hidden);
   });
 });
@@ -240,12 +245,52 @@ describe('тред владельца на /admin/audit — только вла�
     expect(uiCommentVisibilityWhere(admin, [200])).toEqual({
       ownerOnly: false,
       NOT: [
+        { path: '/admin/economics' },
+        { path: { startsWith: '/admin/economics?' } },
+        { path: { startsWith: '/admin/economics/' } },
         { path: { contains: 'prof=' } },
         { path: { endsWith: 'person=200' } },
         { path: { endsWith: 'id=200' } },
         { path: { endsWith: 'userId=200' } },
       ],
     });
+  });
+});
+
+describe('«Экономика» — треды только владельцу (решение владельца 07.12.2026)', () => {
+  const ownerSelf = { seesAllProfessions: isActingPrimaryAdmin({ primary: true, role: 'admin', active: true }, { impersonatorId: null }) };
+  const ownerImpersonating = { seesAllProfessions: isActingPrimaryAdmin({ primary: false, role: 'lead', active: true }, { impersonatorId: 1 }) };
+  const admin = { seesAllProfessions: false };
+  const lead = { seesAllProfessions: false };
+
+  it('новый тред владельца на «Экономике» и её вкладках помечается «только владелец»', () => {
+    expect(UI_COMMENT_OWNER_PAGES).toContain('/admin/economics');
+    for (const path of ['/admin/economics', '/admin/economics?prof=analytics', '/admin/economics#fot', '/admin/economics/year']) {
+      expect(uiCommentOwnerOnly(path, ownerSelf)).toBe(true);
+    }
+    expect(uiCommentOwnerOnly('/admin/economics', ownerImpersonating)).toBe(false);
+    expect(uiCommentOwnerOnly('/admin/economics', admin)).toBe(false);
+    // Похожий путь — не та страница
+    expect(uiCommentOwnerOnly('/admin/economics-old', ownerSelf)).toBe(false);
+  });
+
+  it('старые треды без пометки скрыты по пути: админ, лид и владелец под имперсонацией их не видят', () => {
+    for (const path of ['/admin/economics', '/admin/economics?prof=research', '/admin/economics#fot', ' /admin/economics ']) {
+      const old = { path, ownerOnly: false };
+      expect(uiCommentVisible(old, ownerSelf, HIDDEN)).toBe(true);
+      for (const v of [admin, lead, ownerImpersonating]) expect(uiCommentVisible(old, v, HIDDEN)).toBe(false);
+    }
+    // Новый, с пометкой, — тоже только владельцу
+    expect(uiCommentVisible({ path: '/admin/economics', ownerOnly: true }, admin, HIDDEN)).toBe(false);
+    // Остальные страницы — как раньше
+    expect(uiCommentPathVisible('/admin/users', admin, HIDDEN)).toBe(true);
+    expect(uiCommentPathVisible('/admin/economics-old', admin, HIDDEN)).toBe(true);
+  });
+
+  it('создать тред на «Экономике» не владелец не может: места для него нет', () => {
+    // POST /api/ui-comments проверяет место тем же правилом (access.visible)
+    expect(uiCommentPathVisible('/admin/economics', admin, [])).toBe(false);
+    expect(uiCommentPathVisible('/admin/economics', ownerSelf, [])).toBe(true);
   });
 });
 

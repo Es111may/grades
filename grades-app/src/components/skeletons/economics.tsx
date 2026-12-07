@@ -2,9 +2,15 @@ import { Bone, Line } from './Bone';
 
 /**
  * Каркасы «Экономики»: пока сервер ждёт HR (до 8 с) и пока едет chart.js.
- * Геометрия повторяет страницу: заголовок, ряд контролов (h-10), bento
- * 188 px, карточки блоков — страница после загрузки не прыгает.
+ * Геометрия повторяет страницу: заголовок, ряд контролов (h-10: год и отдел
+ * слева, суммы и настройки справа), «Итоги» (шесть выводов), bento 188 px,
+ * «Год к году», «Куда ушли деньги», «По уровням», «Зарплаты по 9-box» —
+ * страница после загрузки не прыгает. Год в «Итогах» — костью: каркас не
+ * знает, какой год выбран в адресе.
  */
+
+/** Строки «Год к году» по группам: команда, деньги, повышения, компания. */
+const YOY_GROUPS = [5, 5, 4, 1];
 
 /** «Динамика по месяцам», пока грузится chart.js: шапка, считывание, три панели. */
 export function MonthlySkeleton() {
@@ -39,13 +45,31 @@ export function EconomicsPageSkeleton() {
         <h1 className="font-display text-[64px] leading-none font-medium tracking-[-0.035em]">Экономика</h1>
       </div>
       <div className="flex items-center gap-1.5 mb-5">
-        <Bone className="h-10 w-[132px] rounded-pill" />
+        <Bone className="h-10 w-[133px] rounded-pill" />
+        <Bone className="h-10 w-[141px] rounded-pill" />
         <div className="ml-auto flex items-center gap-1.5">
           <Bone className="h-10 w-[214px] rounded-pill" />
           <Bone className="h-10 w-10 rounded-pill" />
         </div>
       </div>
       <div className="space-y-4">
+        <section className="card p-5">
+          <Bone className="h-4 w-24 my-1" />
+          <Line className="h-2.5 w-72 mt-1.5" />
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-[168px] rounded-[12px] bg-canvas px-4 py-3.5 flex gap-2.5">
+                <Bone className="w-2 h-2 rounded-full mt-1.5 shrink-0" />
+                <div className="flex-1">
+                  <Bone className="h-3.5 w-3/4 mt-0.5" />
+                  <Line className="h-2.5 w-full mt-3.5" />
+                  <Line className="h-2.5 w-5/6 mt-2.5" />
+                  <Line className="h-2.5 w-2/3 mt-2.5" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
         <div className="grid grid-cols-4 gap-3">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="card p-5 min-h-[188px] flex flex-col">
@@ -56,6 +80,30 @@ export function EconomicsPageSkeleton() {
             </div>
           ))}
         </div>
+        <section className="card overflow-hidden">
+          <div className="flex items-baseline justify-between gap-4 px-5 pt-5 pb-4">
+            <h3 className="text-base font-medium">Год к году</h3>
+            <Line className="h-2.5 w-56" />
+          </div>
+          <div className="h-[39px] bg-ink/[0.03] border-y border-cloud" />
+          {YOY_GROUPS.map((n, g) => (
+            <div key={g} className={g ? 'border-t border-cloud' : ''}>
+              <Line className="h-2 w-16 ml-5 mt-4 mb-2.5" />
+              {Array.from({ length: n }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-[41px] border-t border-cloud/60 grid grid-cols-[minmax(0,1fr)_200px_200px_152px] items-center pl-5 pr-5"
+                >
+                  <Bone className="h-3 w-40" />
+                  <Bone className="h-3 w-14 justify-self-end mr-4" />
+                  <Line className="h-3 w-14 justify-self-end mr-4" />
+                  <Line className="h-3 w-12 justify-self-end" />
+                </div>
+              ))}
+            </div>
+          ))}
+          <div className="h-2" />
+        </section>
         <section className="card p-5">
           <h3 className="text-base font-medium">Куда ушли деньги с 1 января</h3>
           <div className="mt-8 h-[176px] flex items-end justify-around">
@@ -83,6 +131,24 @@ export function EconomicsPageSkeleton() {
               <Bone className="h-1.5 flex-1 rounded-full bg-cloud/50" />
             </div>
           ))}
+        </section>
+        <section className="card p-5">
+          <h3 className="text-base font-medium">Зарплаты по 9-box</h3>
+          <Line className="h-2.5 w-80 mt-1.5" />
+          <div className="mt-4 flex gap-2.5">
+            <div className="w-7 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="grid grid-cols-3 gap-2">
+                {Array.from({ length: 9 }).map((_, i) => (
+                  <Bone key={i} className="h-[128px] rounded-[14px] bg-cloud/30" />
+                ))}
+              </div>
+              <Line className="h-2.5 w-28 mx-auto mt-3" />
+            </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-cloud/60">
+            <Line className="h-2.5 w-36" />
+          </div>
         </section>
       </div>
     </main>
